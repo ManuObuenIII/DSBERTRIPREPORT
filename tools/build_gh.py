@@ -50,5 +50,8 @@ out = src.replace(base, HEAD)
 hook = "plate = newPlate || ''; status = newStatus || '';"
 assert out.count(hook) == 1
 out = out.replace(hook, hook + " try { if (window.AndroidTrip) AndroidTrip.sync(plate, status, window.TRIP_API || ''); } catch (eApp) {}")
+# the guide button: open the manual from the server, not the old Apps Script address
+import re
+out = re.sub(r'https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec', API.replace('/exec', ''), out)
 open(sys.argv[2], 'w', encoding='utf-8').write(out)
 print('ok', len(out))
