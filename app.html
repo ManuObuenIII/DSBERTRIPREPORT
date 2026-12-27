@@ -20,6 +20,8 @@
     (function () {
       if (window.google && google.script && google.script.run) return;
       var API = window.TRIP_API || 'https://script.google.com/macros/s/AKfycbycMKgOyuY_gv6A8wG8rt22kC1ykkfp7tR3RSzaYaNdR2BYqOnlRzTaVUt7_vbWqTp5pQ/exec';
+      window.TRIP_API = API;
+      if (window.AndroidTrip) { try { localStorage.setItem('fleet:installDone', '1'); } catch (e) {} }   // the Android app is the install
       function call(fn, args, ok, fail) {
         fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
           .then(function (r) { if (!r.ok) throw new Error('Server ' + r.status); return r.json(); })
@@ -6170,7 +6172,7 @@
 
           function sync(newPlate, newStatus, locIso) {
             var changed = newPlate !== plate || newStatus !== status;
-            plate = newPlate || ''; status = newStatus || '';
+            plate = newPlate || ''; status = newStatus || ''; try { if (window.AndroidTrip) AndroidTrip.sync(plate, status, window.TRIP_API || ''); } catch (eApp) {}
             if (changed) { nextTry = 0; mode = 'idle'; }
             var t = locIso ? Date.parse(locIso) : 0;
             if (changed || (t && t > lastAt)) lastAt = t || 0;
