@@ -77,3 +77,17 @@ jobs:
           body: Android app for DSBER drivers and helpers. Download DSBER-Trip-Report.apk and open it to install.
           files: DSBER-Trip-Report.apk
           make_latest: true
+
+      # No signing key yet: the TEST copy is still published (as a pre-release) so it can be downloaded on a phone
+      # without a GitHub account. It is for the owner's own testing only, not for drivers.
+      - name: Publish the TEST copy
+        if: steps.key.outputs.signed != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test
+          name: TEST build (not for drivers)
+          body: For testing only. Uninstall it before installing the real app.
+          files: DSBER-Trip-Report-TEST.apk
+          prerelease: true
+          make_latest: false
+
