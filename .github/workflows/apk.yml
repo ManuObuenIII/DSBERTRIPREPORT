@@ -33,13 +33,19 @@ jobs:
         id: key
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/trip.jks"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
+          # The key is pasted by hand: line breaks or spaces from copying are removed before it is read.
+          if [ -z "$KEYSTORE_B64" ]; then echo "signed=false" >> "$GITHUB_OUTPUT"; echo "::notice::No KEYSTORE_B64 secret: building the TEST copy"; exit 0; fi
+          CLEAN=$(printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]')
+          echo "::notice::KEYSTORE_B64 has ${#CLEAN} characters (expected about 3504); KEYSTORE_PASSWORD has ${#KEYSTORE_PASSWORD} characters (expected 24)"
+          if ! printf '%s' "$CLEAN" | base64 -d > "$RUNNER_TEMP/trip.jks" 2>/dev/null; then
+            echo "::error::KEYSTORE_B64 is not the full one-line value from signing-key-for-github.txt (it could not be read). Paste it again."; echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
+          if ! keytool -list -keystore "$RUNNER_TEMP/trip.jks" -storepass "$KEYSTORE_PASSWORD" -alias trip > /dev/null 2>&1; then
+            echo "::error::The key was read, but KEYSTORE_PASSWORD does not open it. Check the KEYSTORE_PASSWORD secret."; echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Build the app (signed)
         if: steps.key.outputs.signed == 'true'
