@@ -35,16 +35,25 @@ jobs:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          # The key is pasted by hand: line breaks or spaces from copying are removed before it is read.
+          # The secrets are pasted by hand. Either the single value or the whole signing-key-for-github.txt works:
+          # the key is the longest unbroken run of characters, the password is the Value: line under KEYSTORE_PASSWORD.
           if [ -z "$KEYSTORE_B64" ]; then echo "signed=false" >> "$GITHUB_OUTPUT"; echo "::notice::No KEYSTORE_B64 secret: building the TEST copy"; exit 0; fi
-          CLEAN=$(printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]')
-          echo "::notice::KEYSTORE_B64 has ${#CLEAN} characters (expected about 3504); KEYSTORE_PASSWORD has ${#KEYSTORE_PASSWORD} characters (expected 24)"
-          if ! printf '%s' "$CLEAN" | base64 -d > "$RUNNER_TEMP/trip.jks" 2>/dev/null; then
-            echo "::error::KEYSTORE_B64 is not the full one-line value from signing-key-for-github.txt (it could not be read). Paste it again."; echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0
+          KEY=$(printf '%s' "$KEYSTORE_B64" | tr -d '\r' | tr -s '[:space:]' '\n' | awk '{ if (length($0) > length(best)) best = $0 } END { print best }')
+          PW=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r')
+          if [ "${#PW}" -gt 100 ]; then
+            PW=$(printf '%s\n' "$PW" | awk '/KEYSTORE_PASSWORD/ { f = 1 } f && /^Value:/ { print $2; exit }')
+          else
+            PW=$(printf '%s' "$PW" | tr -d '[:space:]')
           fi
-          if ! keytool -list -keystore "$RUNNER_TEMP/trip.jks" -storepass "$KEYSTORE_PASSWORD" -alias trip > /dev/null 2>&1; then
-            echo "::error::The key was read, but KEYSTORE_PASSWORD does not open it. Check the KEYSTORE_PASSWORD secret."; echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0
+          echo "::add-mask::$PW"
+          echo "::notice::key ${#KEY} characters (expected 3504), password ${#PW} characters (expected 24)"
+          if ! printf '%s' "$KEY" | base64 -d > "$RUNNER_TEMP/trip.jks" 2>/dev/null; then
+            echo "::error::KEYSTORE_B64 does not contain the long one-line value from signing-key-for-github.txt. Paste it again."; echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
+          if ! keytool -list -keystore "$RUNNER_TEMP/trip.jks" -storepass "$PW" -alias trip > /dev/null 2>&1; then
+            echo "::error::The key was read, but the password does not open it. Check the KEYSTORE_PASSWORD secret."; echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "KS_PW=$PW" >> "$GITHUB_ENV"
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Build the app (signed)
@@ -52,7 +61,7 @@ jobs:
         working-directory: android
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/trip.jks
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ env.KS_PW }}
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: 1.${{ github.run_number }}
         run: |
