@@ -12,14 +12,14 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Trip Report">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <link rel="preconnect" href="https://script.google.com">
+    <link rel="preconnect" href="https://34-143-242-183.sslip.io">
     <link rel="preconnect" href="https://script.googleusercontent.com">
     <script>
     /* Outside Apps Script (GitHub, the Android app) there is no google.script.run: the same calls go to the web app's
        doPost (Api.gs) as fetch requests. Inside Apps Script this does nothing. window.TRIP_API can point somewhere else. */
     (function () {
       if (window.google && google.script && google.script.run) return;
-      var API = window.TRIP_API || 'https://script.google.com/macros/s/AKfycbycMKgOyuY_gv6A8wG8rt22kC1ykkfp7tR3RSzaYaNdR2BYqOnlRzTaVUt7_vbWqTp5pQ/exec';
+      var API = window.TRIP_API || 'https://34-143-242-183.sslip.io/trip/exec';
       window.TRIP_API = API;
       if (window.AndroidTrip) { try { localStorage.setItem('fleet:installDone', '1'); } catch (e) {} }   // the Android app is the install
       function call(fn, args, ok, fail) {

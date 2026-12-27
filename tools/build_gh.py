@@ -2,7 +2,7 @@
    python3 build_gh.py <Index.html> <out.html>
    Adds: install links (manifest, icons), and an adapter so google.script.run calls go to the web app's doPost (Api.gs)."""
 import sys
-API = 'https://script.google.com/macros/s/AKfycbycMKgOyuY_gv6A8wG8rt22kC1ykkfp7tR3RSzaYaNdR2BYqOnlRzTaVUt7_vbWqTp5pQ/exec'
+API = 'https://34-143-242-183.sslip.io/trip/exec'
 src = open(sys.argv[1], encoding='utf-8').read()
 HEAD = '''    <title>DSBER Trip Report</title>
     <link rel="manifest" href="manifest.json">
@@ -13,7 +13,7 @@ HEAD = '''    <title>DSBER Trip Report</title>
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Trip Report">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <link rel="preconnect" href="https://script.google.com">
+    <link rel="preconnect" href="https://34-143-242-183.sslip.io">
     <link rel="preconnect" href="https://script.googleusercontent.com">
     <script>
     /* Outside Apps Script (GitHub, the Android app) there is no google.script.run: the same calls go to the web app's
