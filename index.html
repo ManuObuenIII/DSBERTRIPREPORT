@@ -5258,7 +5258,7 @@
             clients: data.clients || [], destinations: data.destinations || [],
             subconPlates: data.subconPlates || []
           };
-          try { Coord.set(data.coordinators || []); } catch (e) {}
+          try { Coord.set(data.coordinators || [], data.coordDuty); } catch (e) {}
           var plateSel = $('plate');
           fillSelect(plateSel, state.lists.plates, state.lists.plates.length ? '— Pumili ng Plate —' : 'Walang plate na nakita');
           fillSelect($('statusDestination'), state.lists.destinations, '— Pumili ng Destinasyon —');
@@ -5954,14 +5954,45 @@
         /* ---- coordinator on duty (COORDINATORS sheet: name, phone, duty hours, photo) ---- */
         var Coord = (function () {
           var list = [], timer = null, shown = '';
-          function onDuty(now) {
+          var duty = null, dutyAt = 0, DUTY_STALE_MS = 6 * 3600000;   // duty: names who pressed START DUTY in the dashboard (getCoordDuty)
+          function toks(s) {
+            s = String(s || '').toUpperCase();
+            try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) {}
+            return s.replace(/[^A-Z0-9 ]+/g, ' ').split(' ').filter(Boolean);
+          }
+          function sameName(a, b) {
+            a = toks(a); b = toks(b);
+            if (!a.length || !b.length) return false;
+            var s = a.length <= b.length ? a : b, l = s === a ? b : a;
+            return s.every(function (t) { return l.indexOf(t) !== -1; });
+          }
+          function bySchedule(now, arr) {
             var h = now.getHours() + now.getMinutes() / 60;
-            for (var i = 0; i < list.length; i++) {
-              var c = list[i], f = c.from, t = c.to;
+            for (var i = 0; i < arr.length; i++) {
+              var c = arr[i], f = c.from, t = c.to;
               if (f === t || (f < t ? (h >= f && h < t) : (h >= f || h < t))) return c;
             }
-            return list[0] || null;
+            return null;
           }
+          /* Only a coordinator who has pressed START DUTY (and not END DUTY) is shown. Nobody on duty, or the server has not
+             said for 6 hours -> no coordinator button, Sir Manu only. Two on duty at a shift change -> the one whose hours it is. */
+          function onDuty(now) {
+            if (!duty || !duty.length || now.getTime() - dutyAt > DUTY_STALE_MS) return null;
+            var on = list.filter(function (c) { return duty.some(function (n) { return sameName(c.name, n); }); });
+            if (!on.length) return null;
+            return bySchedule(now, on) || on[0];
+          }
+          function setDuty(d) {
+            if (!d || !Array.isArray(d.names)) return;
+            duty = d.names; dutyAt = Number(d.at) || Date.now();
+            try { localStorage.setItem('fleet:coordDuty', JSON.stringify({ names: duty, at: dutyAt })); } catch (e) {}
+            render();
+          }
+          function pollDuty() {
+            if (document.hidden || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+            try { serverT(15000, 'getCoordDuty').then(setDuty, function () {}); } catch (e) {}
+          }
+          try { var saved = JSON.parse(localStorage.getItem('fleet:coordDuty') || 'null'); if (saved && Array.isArray(saved.names)) { duty = saved.names; dutyAt = Number(saved.at) || 0; } } catch (e) {}
           function render() {
             var btn = $('coordBtn'), wrap = $('contacts');
             if (!btn) return;
@@ -5979,11 +6010,18 @@
             else pic.textContent = c.name.charAt(0).toUpperCase();
           }
           return {
-            set: function (arr) {
+            set: function (arr, d) {
               list = (arr || []).filter(function (c) { return c && c.name; });
+              if (d && Array.isArray(d.names) && (Number(d.at) || 0) >= dutyAt) { duty = d.names; dutyAt = Number(d.at) || Date.now(); }
               render();
-              if (!timer) timer = setInterval(render, 60000);   // switches by itself at 6 AM / 6 PM
+              if (!timer) {
+                timer = setInterval(render, 60000);
+                setInterval(pollDuty, 120000);   // START DUTY / END DUTY in the dashboard shows here within 2 minutes
+                document.addEventListener('visibilitychange', function () { if (!document.hidden) pollDuty(); });
+                if (!d) pollDuty();
+              }
             },
+            setDuty: setDuty,
             onDuty: onDuty, list: function () { return list; }
           };
         })();
