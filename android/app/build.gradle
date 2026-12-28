@@ -50,4 +50,6 @@ dependencies {
     implementation 'androidx.core:core:1.13.1'
     // notifications with the app closed (Firebase Cloud Messaging)
     implementation 'com.google.firebase:firebase-messaging:23.4.1'
+    // one version of the Kotlin library for everything Firebase brings in (otherwise the build finds it twice)
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
 }

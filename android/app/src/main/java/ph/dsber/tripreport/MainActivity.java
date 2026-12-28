@@ -52,6 +52,73 @@ public class MainActivity extends Activity {
     private int renderGone, progress;
     private boolean pageShown;
 
+    private boolean offlineCopy;     // showing the copy of the page kept on this phone (no signal)
+    private boolean mainError;       // the page itself failed to load this time
+
+    private File savedPage() { return new File(getFilesDir(), "app.html"); }
+
+    private boolean online() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            android.net.NetworkInfo ni = cm == null ? null : cm.getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Exception e) { return true; }
+    }
+
+    /** Opens the page: from the internet, or with no signal the copy kept on this phone, so the crew can still
+     *  update statuses and fill in reports (the page saves them and sends them when the signal is back). */
+    private void loadPage() {
+        if (web == null) return;
+        if (!online() && showSaved()) return;
+        offlineCopy = false; mainError = false;
+        web.loadUrl(APP_URL);
+    }
+
+    private boolean showSaved() {
+        try {
+            File f = savedPage();
+            if (web == null || !f.isFile() || f.length() < 50000) return false;
+            byte[] b = new byte[(int) f.length()];
+            try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                int off = 0, r;
+                while (off < b.length && (r = in.read(b, off, b.length - off)) > 0) off += r;
+                if (off != b.length) return false;
+            }
+            offlineCopy = true; mainError = false;
+            web.loadDataWithBaseURL(APP_URL, new String(b, java.nio.charset.StandardCharsets.UTF_8), "text/html", "UTF-8", APP_URL);
+            note("walang signal: gamit ang kopya sa phone");
+            return true;
+        } catch (Throwable e) { return false; }
+    }
+
+    /** After the page opened from the internet: keep a copy on the phone for the next time there is no signal.
+     *  Asks GitHub only for a changed page (ETag), so it costs almost no data. */
+    private void keepCopy() {
+        final android.content.SharedPreferences prefs = getSharedPreferences("page", MODE_PRIVATE);
+        final File out = savedPage(), tmp = new File(getFilesDir(), "app.html.tmp");
+        new Thread(() -> {
+            java.net.HttpURLConnection c = null;
+            try {
+                c = (java.net.HttpURLConnection) new java.net.URL(APP_URL).openConnection();
+                c.setConnectTimeout(15000); c.setReadTimeout(30000);
+                String etag = prefs.getString("etag", "");
+                if (!etag.isEmpty() && out.isFile()) c.setRequestProperty("If-None-Match", etag);
+                if (c.getResponseCode() != 200) return;
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(1 << 20);
+                try (java.io.InputStream in = c.getInputStream()) {
+                    byte[] buf = new byte[16384]; int r;
+                    while ((r = in.read(buf)) > 0) { bo.write(buf, 0, r); if (bo.size() > 20 * 1024 * 1024) return; }
+                }
+                byte[] b = bo.toByteArray();
+                String tail = new String(b, Math.max(0, b.length - 400), Math.min(400, b.length), java.nio.charset.StandardCharsets.UTF_8);
+                if (b.length < 50000 || !tail.contains("</html>")) return;      // not the whole page: keep the old copy
+                try (java.io.FileOutputStream fo = new java.io.FileOutputStream(tmp)) { fo.write(b); }
+                if (tmp.renameTo(out)) { String e = c.getHeaderField("ETag"); prefs.edit().putString("etag", e == null ? "" : e).apply(); }
+            } catch (Throwable ignored) {
+            } finally { if (c != null) c.disconnect(); }
+        }, "keep-page").start();
+    }
+
     /** One more line for the strip (kept short: the last few lines). */
     private void note(String line) {
         diagLog.append(line).append('\n');
@@ -90,7 +157,7 @@ public class MainActivity extends Activity {
         buildWeb();
         // Always load the page fresh. When the phone closes this app in the background (opening the camera or the
         // location settings can do that), restoring the old WebView state brings back only a white screen.
-        web.loadUrl(APP_URL);
+        loadPage();
         askStartPermissions();
         MsgService.channel(this);
         MsgService.fetchToken(this);
@@ -107,7 +174,7 @@ public class MainActivity extends Activity {
         box.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
         diag = new android.widget.TextView(this);
         diag.setTextSize(11); diag.setTextColor(0xFF0D2A5C); diag.setBackgroundColor(0xF2FFF7D6); diag.setPadding(24, 16, 24, 16);
-        diag.setOnClickListener(v -> { diagLog.setLength(0); note("reload"); web.clearCache(true); web.loadUrl(APP_URL); });
+        diag.setOnClickListener(v -> { diagLog.setLength(0); note("reload"); web.clearCache(true); loadPage(); });
         android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(-1, -2);
         lp.gravity = android.view.Gravity.BOTTOM;
         box.addView(diag, lp);
@@ -172,16 +239,23 @@ public class MainActivity extends Activity {
         public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { pageDone = false; pageShown = false; note("start " + url); }
 
         @Override
-        public void onPageFinished(WebView view, String url) { pageDone = true; note("finished"); view.postDelayed(MainActivity.this::checkShown, 1200); }
+        public void onPageFinished(WebView view, String url) {
+            pageDone = true; note("finished"); view.postDelayed(MainActivity.this::checkShown, 1200);
+            if (!offlineCopy && !mainError && url != null && url.startsWith(APP_URL)) keepCopy();
+        }
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
-            if (request.isForMainFrame()) note("ERROR " + error.getErrorCode() + " " + error.getDescription());
+            if (!request.isForMainFrame()) return;
+            mainError = true;
+            note("ERROR " + error.getErrorCode() + " " + error.getDescription());
+            // no signal, or the page's address cannot be reached: open the copy kept on this phone
+            if (!offlineCopy) view.post(() -> { if (!offlineCopy) showSaved(); });
         }
 
         @Override
         public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse r) {
-            if (request.isForMainFrame()) note("HTTP " + r.getStatusCode() + " " + request.getUrl());
+            if (request.isForMainFrame()) { mainError = true; note("HTTP " + r.getStatusCode() + " " + request.getUrl()); }
         }
 
         @Override
@@ -200,7 +274,7 @@ public class MainActivity extends Activity {
             String why = "page closed by the phone #" + renderGone + (detail.didCrash() ? " (crashed)" : " (memory)");
             buildWeb();
             note(why);
-            if (renderGone <= 2) web.loadUrl(APP_URL); else note("Stopped retrying. Pindutin dito para subukan ulit.");
+            if (renderGone <= 2) loadPage(); else note("Stopped retrying. Pindutin dito para subukan ulit.");
             return true;
         }
     }
@@ -379,9 +453,9 @@ public class MainActivity extends Activity {
             if (web == null || fileCallback != null || !pageDone) return;   // still loading: leave it
             try {
                 web.evaluateJavascript("(function(){var b=document.body;return !!(b&&b.children.length&&(b.innerText||'').trim().length>3);})()", v -> {
-                    if (!"true".equals(v)) web.loadUrl(APP_URL);
+                    if (!"true".equals(v)) loadPage();
                 });
-            } catch (Exception e) { web.loadUrl(APP_URL); }
+            } catch (Exception e) { loadPage(); }
         }, 1500);
     }
 
