@@ -13,6 +13,7 @@ import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -43,10 +44,24 @@ public class MainActivity extends Activity {
     private String geoOrigin;
     private PermissionRequest webRequest;
     private String[] pendingTrack;   // plate, status, api: waiting for the location permission
+    private boolean pageDone;        // the page has finished loading since it was (re)started
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        buildWeb();
+        // Always load the page fresh. When the phone closes this app in the background (opening the camera or the
+        // location settings can do that), restoring the old WebView state brings back only a white screen.
+        web.loadUrl(APP_URL);
+        askStartPermissions();
+    }
+
+    /** The full-screen page. Also used to start over when the page's renderer was closed by the phone. */
+    private void buildWeb() {
+        if (web != null) {
+            try { ((android.view.ViewGroup) web.getParent()).removeView(web); } catch (Exception ignored) { }
+            try { web.destroy(); } catch (Exception ignored) { }
+        }
         web = new WebView(this);
         setContentView(web);
 
@@ -67,11 +82,6 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
         web.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> openOutside(Uri.parse(url)));
-
-        if (savedInstanceState != null) web.restoreState(savedInstanceState);
-        else web.loadUrl(APP_URL);
-
-        askStartPermissions();
     }
 
     private String appVersion() {
@@ -105,6 +115,23 @@ public class MainActivity extends Activity {
             if ((scheme.equals("https") || scheme.equals("http")) && host.equals("manuobueniii.github.io")) return false;
             if (!request.isForMainFrame() && (scheme.equals("https") || scheme.equals("http"))) return false;
             openOutside(u);
+            return true;
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { pageDone = false; }
+
+        @Override
+        public void onPageFinished(WebView view, String url) { pageDone = true; }
+
+        /** The phone closed the page's renderer (low memory, often while the camera is open): start the page again
+         *  instead of leaving a white screen. */
+        @android.annotation.TargetApi(26)
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            if (fileCallback != null) { try { fileCallback.onReceiveValue(null); } catch (Exception ignored) { } fileCallback = null; }
+            buildWeb();
+            web.loadUrl(APP_URL);
             return true;
         }
     }
@@ -255,13 +282,20 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onSaveInstanceState(Bundle outState) {
-        super.onSaveInstanceState(outState);
-        if (web != null) web.saveState(outState);
+    protected void onResume() {
+        super.onResume();
+        if (web == null) return;
+        web.onResume();
+        // Back from the camera, gallery or a settings screen: if the page came back empty (white), load it again.
+        web.postDelayed(() -> {
+            if (web == null || fileCallback != null || !pageDone) return;   // still loading: leave it
+            try {
+                web.evaluateJavascript("(function(){var b=document.body;return !!(b&&b.children.length&&(b.innerText||'').trim().length>3);})()", v -> {
+                    if (!"true".equals(v)) web.loadUrl(APP_URL);
+                });
+            } catch (Exception e) { web.loadUrl(APP_URL); }
+        }, 1500);
     }
-
-    @Override
-    protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
 
     @Override
     protected void onPause() { if (web != null) web.onPause(); super.onPause(); }
