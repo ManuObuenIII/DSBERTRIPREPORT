@@ -45,6 +45,42 @@ public class MainActivity extends Activity {
     private PermissionRequest webRequest;
     private String[] pendingTrack;   // plate, status, api: waiting for the location permission
     private boolean pageDone;        // the page has finished loading since it was (re)started
+    private android.widget.TextView diag;                 // bottom strip: what the page is doing, until it shows
+    private final StringBuilder diagLog = new StringBuilder();
+    private int renderGone, progress;
+    private boolean pageShown;
+
+    /** One more line for the strip (kept short: the last few lines). */
+    private void note(String line) {
+        diagLog.append(line).append('\n');
+        if (diagLog.length() > 900) diagLog.delete(0, diagLog.length() - 900);
+        showDiag();
+    }
+
+    private void showDiag() {
+        if (diag == null) return;
+        if (pageShown) { diag.setVisibility(android.view.View.GONE); return; }
+        String wv = "?";
+        try { android.content.pm.PackageInfo pi = Build.VERSION.SDK_INT >= 26 ? WebView.getCurrentWebViewPackage() : null; if (pi != null) wv = pi.versionName; } catch (Exception ignored) { }
+        diag.setText("DSBER Trip Report " + appVersion() + " · WebView " + wv + " · Android " + Build.VERSION.RELEASE + " · " + Build.MODEL
+                + "\nNaglo-load… " + progress + "%\n" + diagLog + "(Pindutin dito para subukan ulit)");
+        diag.setVisibility(android.view.View.VISIBLE);
+    }
+
+    /** Is the page really on screen (start screen or app, with a size)? Then hide the strip. */
+    private void checkShown() {
+        if (web == null) return;
+        try {
+            web.evaluateJavascript("(function(){try{var i=document.getElementById('intro'),r=i?i.getBoundingClientRect():null,b=document.body;"
+                    + "return JSON.stringify({ready:document.readyState,intro:r?Math.round(r.width)+'x'+Math.round(r.height):'none',"
+                    + "kids:b?b.children.length:0,text:b?(b.innerText||'').trim().length:0,vw:window.innerWidth,vh:window.innerHeight});}catch(e){return 'err '+e;}})()", v -> {
+                String t = v == null ? "" : v.replace("\\\"", "\"");
+                boolean ok = t.contains("\"ready\":\"complete\"") && !t.contains("\"text\":0,") && !t.contains("\"vw\":0,") && !t.contains("\"intro\":\"0x0\"");
+                if (ok) { pageShown = true; showDiag(); }
+                else { note("page: " + t); web.postDelayed(this::checkShown, 4000); }
+            });
+        } catch (Exception e) { note("check: " + e); }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -63,7 +99,17 @@ public class MainActivity extends Activity {
             try { web.destroy(); } catch (Exception ignored) { }
         }
         web = new WebView(this);
-        setContentView(web);
+        android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+        box.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        diag = new android.widget.TextView(this);
+        diag.setTextSize(11); diag.setTextColor(0xFF0D2A5C); diag.setBackgroundColor(0xF2FFF7D6); diag.setPadding(24, 16, 24, 16);
+        diag.setOnClickListener(v -> { diagLog.setLength(0); note("reload"); web.clearCache(true); web.loadUrl(APP_URL); });
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(-1, -2);
+        lp.gravity = android.view.Gravity.BOTTOM;
+        box.addView(diag, lp);
+        setContentView(box);
+        pageShown = false; progress = 0;
+        showDiag();
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -119,10 +165,26 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { pageDone = false; }
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { pageDone = false; pageShown = false; note("start " + url); }
 
         @Override
-        public void onPageFinished(WebView view, String url) { pageDone = true; }
+        public void onPageFinished(WebView view, String url) { pageDone = true; note("finished"); view.postDelayed(MainActivity.this::checkShown, 1200); }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+            if (request.isForMainFrame()) note("ERROR " + error.getErrorCode() + " " + error.getDescription());
+        }
+
+        @Override
+        public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse r) {
+            if (request.isForMainFrame()) note("HTTP " + r.getStatusCode() + " " + request.getUrl());
+        }
+
+        @Override
+        public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
+            note("SSL error " + error.getPrimaryError() + " " + error.getUrl() + " (check the phone's date and time)");
+            handler.cancel();
+        }
 
         /** The phone closed the page's renderer (low memory, often while the camera is open): start the page again
          *  instead of leaving a white screen. */
@@ -130,13 +192,25 @@ public class MainActivity extends Activity {
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             if (fileCallback != null) { try { fileCallback.onReceiveValue(null); } catch (Exception ignored) { } fileCallback = null; }
+            renderGone++;
+            String why = "page closed by the phone #" + renderGone + (detail.didCrash() ? " (crashed)" : " (memory)");
             buildWeb();
-            web.loadUrl(APP_URL);
+            note(why);
+            if (renderGone <= 2) web.loadUrl(APP_URL); else note("Stopped retrying. Pindutin dito para subukan ulit.");
             return true;
         }
     }
 
     private class Chrome extends WebChromeClient {
+        @Override
+        public void onProgressChanged(WebView view, int p) { progress = p; if (!pageShown) showDiag(); }
+
+        @Override
+        public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+            if (!pageShown && m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) note("JS: " + m.message() + " @" + m.lineNumber());
+            return false;
+        }
+
         @Override
         public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
             if (has(Manifest.permission.ACCESS_FINE_LOCATION)) { callback.invoke(origin, true, false); return; }
