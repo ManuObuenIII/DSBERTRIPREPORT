@@ -91,7 +91,10 @@ jobs:
           name: DSBER Trip Report 1.${{ github.run_number }}
           body: Android app for DSBER drivers and helpers. Download DSBER-Trip-Report.apk and open it to install.
           files: DSBER-Trip-Report.apk
-          make_latest: true
+          # A commit message with [trial] publishes a trial copy: same signed app, but drivers are not asked to
+          # update and the normal download link still gives the previous version, until it is made the latest.
+          prerelease: ${{ contains(github.event.head_commit.message, '[trial]') }}
+          make_latest: ${{ !contains(github.event.head_commit.message, '[trial]') }}
 
       # No signing key yet: the TEST copy is still published (as a pre-release) so it can be downloaded on a phone
       # without a GitHub account. It is for the owner's own testing only, not for drivers.

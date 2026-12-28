@@ -6810,6 +6810,23 @@
             syncPlate();
             Trips.markStale(); Pay.markStale();
             try { loadMyPendingReports(); } catch (e) {}           // trips still without a report — even with no truck assigned
+            pushRegister(0);
+          }
+
+          // Android app: give the server this phone's address, so chat messages and notices show as notifications
+          // with the app closed. Google may need a few seconds to hand out the address the first time.
+          var pushSent = '';
+          function pushRegister(tries) {
+            try {
+              if (!token || !window.AndroidTrip || !window.AndroidTrip.pushToken) return;
+              var d = window.AndroidTrip.pushToken(), n = tries || 0;
+              if (!d) { if (n < 8) setTimeout(function () { pushRegister(n + 1); }, 5000); return; }
+              var key = d + '|' + token;
+              if (pushSent === key) return;
+              server('registerPush', token, d, window.AndroidTrip.version ? window.AndroidTrip.version() : '')
+                .then(function () { pushSent = key; })
+                .catch(function () { if (n < 8) setTimeout(function () { pushRegister(n + 1); }, 20000); });
+            } catch (e) {}
           }
 
           /* ---- the gate ---- */
@@ -6878,6 +6895,11 @@
 
           var idCache = null;   // this person's Digital ID card (cleared on log-out)
           function signOut(silent) {
+            try {   // this phone stops getting this person's notifications
+              var d0 = token && window.AndroidTrip && window.AndroidTrip.pushToken ? window.AndroidTrip.pushToken() : '';
+              if (d0) server('unregisterPush', token, d0).catch(function () {});
+            } catch (e) {}
+            pushSent = '';
             token = ''; user = null; crew = null; lockedPlate = ''; mustChange = false;
             persist(); paintUser(); renderCrew();
             lockPlate(false); clearPlate();

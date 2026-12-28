@@ -48,4 +48,6 @@ android {
 
 dependencies {
     implementation 'androidx.core:core:1.13.1'
+    // notifications with the app closed (Firebase Cloud Messaging)
+    implementation 'com.google.firebase:firebase-messaging:23.4.1'
 }

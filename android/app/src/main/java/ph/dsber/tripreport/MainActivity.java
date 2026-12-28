@@ -36,6 +36,8 @@ public class MainActivity extends Activity {
     static final String APP_URL = "https://manuobueniii.github.io/DSBERTRIPREPORT/app.html";
     static final int REQ_FILE = 51, REQ_START = 61, REQ_GEO = 62, REQ_WEB = 63, REQ_TRACK = 64;
 
+    static volatile boolean visible;   // on screen now: the page shows new messages itself, no notification needed
+
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private Uri cameraUri;
@@ -90,6 +92,8 @@ public class MainActivity extends Activity {
         // location settings can do that), restoring the old WebView state brings back only a white screen.
         web.loadUrl(APP_URL);
         askStartPermissions();
+        MsgService.channel(this);
+        MsgService.fetchToken(this);
     }
 
     /** The full-screen page. Also used to start over when the page's renderer was closed by the phone. */
@@ -346,6 +350,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean isApp() { return true; }
 
+        /** This phone's address for notifications ("" until Google has given one, or on phones without Google Play). */
+        @JavascriptInterface
+        public String pushToken() {
+            String t = MsgService.token(MainActivity.this);
+            if (t.isEmpty()) MsgService.fetchToken(MainActivity.this);
+            return t;
+        }
+
         @JavascriptInterface
         public String version() { return appVersion(); }
     }
@@ -358,6 +370,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        visible = true;
+        MsgService.clear(this);
         if (web == null) return;
         web.onResume();
         // Back from the camera, gallery or a settings screen: if the page came back empty (white), load it again.
@@ -372,5 +386,5 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onPause() { if (web != null) web.onPause(); super.onPause(); }
+    protected void onPause() { visible = false; if (web != null) web.onPause(); super.onPause(); }
 }
