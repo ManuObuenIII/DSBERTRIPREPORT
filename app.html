@@ -10963,5 +10963,80 @@
       });
     })();
     </script>
+    <!-- Android phone opening the WEB app (browser / home-screen icon), not the DSBER Trip Report app:
+         ask them to install the app and remove the old web app. Shown every time the web app is opened on Android. -->
+    <style>
+      #appAsk { position: fixed; inset: 0; z-index: 3000; background: rgba(13,42,92,.72); display: flex; align-items: center; justify-content: center; padding: 18px; }
+      #appAsk .box { background: #fff; border-radius: 16px; max-width: 420px; width: 100%; padding: 20px 18px 16px; box-shadow: 0 12px 40px rgba(0,0,0,.35); font-family: inherit; color: #0f1f3d; }
+      #appAsk h3 { margin: 0 0 6px; font-size: 19px; color: #0d2a5c; }
+      #appAsk p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; }
+      #appAsk ol { margin: 0 0 14px; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+      #appAsk li { margin-bottom: 6px; }
+      #appAsk .go { display: block; text-align: center; background: #0d2a5c; color: #fff; text-decoration: none; font-weight: 800; padding: 13px; border-radius: 12px; font-size: 16px; }
+      #appAsk .later { display: block; width: 100%; margin-top: 8px; background: none; border: 0; color: #64748b; font-size: 13px; padding: 8px; }
+    </style>
+    <script>
+    (function () {
+      var APK = 'https://github.com/ManuObuenIII/DSBERTRIPREPORT/releases/latest/download/DSBER-Trip-Report.apk';
+      var ua = navigator.userAgent || '';
+      var inApp = ua.match(/DSBERTripApp\/([0-9][0-9.]*)/);
+      if (inApp || window.AndroidTrip) { checkUpdate(inApp ? inApp[1] : ''); return; }       // inside the app: is there a newer version?
+      if (!/Android/i.test(ua) || window.DSBERNative || /; wv\)/.test(ua)) return;           // not Android
+      try { if (sessionStorage.getItem('fleet:appAskLater')) return; } catch (e) {}
+      function show() {
+        if (document.getElementById('appAsk')) return;
+        var d = document.createElement('div'); d.id = 'appAsk';
+        d.innerHTML = '<div class="box" role="dialog" aria-modal="true">' +
+          '<h3>📲 I-install ang DSBER Trip Report app</h3>' +
+          '<p>Web app ang gamit mo ngayon. Lumipat na sa <b>DSBER Trip Report app</b> — tuloy-tuloy ang GPS kahit naka-lock ang phone, at mas mabilis.</p>' +
+          '<ol><li>Pindutin ang <b>I-download ang app</b> sa ibaba.</li>' +
+          '<li>Buksan ang na-download na <b>DSBER-Trip-Report.apk</b> at pindutin ang <b>Install</b> (kung itanong, payagan ang "Install unknown apps").</li>' +
+          '<li>Buksan ang bagong app at mag-login.</li>' +
+          '<li><b>I-uninstall ang lumang web app:</b> pindutin nang matagal ang lumang icon na "Trip Report" sa home screen → <b>Uninstall</b> / <b>Remove</b>.</li></ol>' +
+          '<a class="go" href="' + APK + '" target="_blank" rel="noopener">⬇ I-download ang app</a>' +
+          '<button type="button" class="later">Mamaya na</button></div>';
+        d.querySelector('.later').addEventListener('click', function () {
+          try { sessionStorage.setItem('fleet:appAskLater', '1'); } catch (e) {}
+          d.remove();
+        });
+        document.body.appendChild(d);
+      }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(show, 1500); });
+      else setTimeout(show, 1500);
+
+      /* Inside the app: each published APK is a GitHub release named v1.N (the app's version is 1.N). An older app gets
+         "May bagong update" with the download button. Nothing to change here when a new APK is published. */
+      function newer(a, b) {   // is version a newer than b?
+        var x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+        for (var i = 0; i < Math.max(x.length, y.length); i++) { var p = x[i] || 0, q = y[i] || 0; if (p !== q) return p > q; }
+        return false;
+      }
+      function checkUpdate(mine) {
+        if (!mine) return;
+        fetch('https://api.github.com/repos/ManuObuenIII/DSBERTRIPREPORT/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) {
+            var latest = j && String(j.tag_name || '').replace(/^v/i, '');
+            if (!latest || !/^[0-9.]+$/.test(latest) || !newer(latest, mine)) return;
+            try { if (sessionStorage.getItem('fleet:updLater') === latest) return; } catch (e) {}
+            var d = document.createElement('div'); d.id = 'appAsk';
+            d.innerHTML = '<div class="box" role="dialog" aria-modal="true">' +
+              '<h3>⬆️ May bagong update ng app</h3>' +
+              '<p>Bagong version: <b>' + latest + '</b> · Ang nasa phone mo: <b>' + mine + '</b></p>' +
+              '<ol><li>Pindutin ang <b>I-download ang update</b>.</li>' +
+              '<li>Buksan ang na-download na <b>DSBER-Trip-Report.apk</b> at pindutin ang <b>Update</b> / <b>Install</b>.</li>' +
+              '<li>Buksan ulit ang app — hindi mabubura ang login at mga naka-save.</li></ol>' +
+              '<a class="go" href="' + APK + '">⬇ I-download ang update</a>' +
+              '<button type="button" class="later">Mamaya na</button></div>';
+            d.querySelector('.later').addEventListener('click', function () {
+              try { sessionStorage.setItem('fleet:updLater', latest); } catch (e) {}
+              d.remove();
+            });
+            document.body.appendChild(d);
+          })
+          .catch(function () {});
+      }
+    })();
+    </script>
   </body>
 </html>
