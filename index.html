@@ -2703,8 +2703,8 @@ var RAD = (function() {
   }
   var el = function(id) { return document.getElementById(id); };
   function always() { return !!o && !o.office; }      // MANU, December 31: "the radio should not be able to turn off on the driver side"
-  function lsGet() { try { return localStorage.getItem(LSK) === "1"; } catch (e) { return false; } }
-  function lsSet(v) { try { if (v) localStorage.setItem(LSK, "1"); else localStorage.removeItem(LSK); } catch (e) {} }
+  function lsGet() { try { var v = localStorage.getItem(LSK); return v === "1" || v !== "0" && !!(o && o.dflt); } catch (e) { return false; } }
+  function lsSet(v) { try { localStorage.setItem(LSK, v ? "1" : "0"); } catch (e) {} }
   function say(x, ms, bad) { note = x || ""; noteBad = !!bad; clearTimeout(noteT); if (x && ms) noteT = setTimeout(function() { note = ""; noteBad = false; paint(); }, ms); paint(); }
 
   /* ---- the sound in few bytes: IMA ADPCM, 4 bits a sample. Every piece carries its own start, so a lost one does not spoil the next. ---- */
@@ -2774,11 +2774,20 @@ var RAD = (function() {
   /* ---- hearing ---- */
   function audio() { if (!ctx) { var A = window.AudioContext || window.webkitAudioContext; if (A) { ctx = new A({ latencyHint: "interactive" }); ctx.onstatechange = function() { if (ctx.state === "running") flush(); }; } } return ctx; }
   function session(x) { try { if (navigator.audioSession && navigator.audioSession.type !== x) navigator.audioSession.type = x; } catch (e) {} }      // iPhone: heard with the silent switch on too
+  // The microphone. iPhone refuses it (InvalidStateError) while the page's sound is set to "playback", so that is changed first
+  var asking = 0;
+  function getMic(c) {
+    asking++; clearTimeout(idleT); session("play-and-record");
+    var done = function() { asking--; if (!asking && !mic && !talk) { if (live()) session("playback"); else rest(); } };
+    var go = function() { return navigator.mediaDevices.getUserMedia({ audio: c }); };
+    return go().catch(function(e) { if (!e || e.name !== "InvalidStateError") throw e; session("auto"); return new Promise(function(f) { setTimeout(f, 300); }).then(go); })
+      .then(function(s) { setTimeout(done, 0); return s; }, function(e) { done(); throw e; });
+  }
   function wake() {
-    clearTimeout(idleT); session(mic ? "play-and-record" : "playback");
+    clearTimeout(idleT); session(mic || talk || asking ? "play-and-record" : "playback");
     var c = audio(); if (c && c.state !== "running") { var p = c.resume(); if (p && p.then) p.then(flush, function() {}); }
   }
-  function rest() { clearTimeout(idleT); idleT = setTimeout(function() { if (ctx && !mic && !talk && !live() && !held.length) { ctx.suspend(); session("auto"); } }, 10000); }
+  function rest() { clearTimeout(idleT); idleT = setTimeout(function() { if (ctx && !mic && !talk && !asking && !live() && !held.length) { ctx.suspend(); session("auto"); } }, 10000); }
   function piece(d) {
     if (d.byteLength !== FRAME + 2) return;
     got++;
@@ -2815,7 +2824,7 @@ var RAD = (function() {
     if (mic && mic.s.getTracks().every(function(x) { return x.readyState === "live"; })) { cb(); return; }
     closeMic();
     if (!micAllowed()) { setTimeout(function() { fail("NoMic", ""); }, 0); return; }
-    navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function(s) {
+    getMic({ channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }).then(function(s) {
       if (!on || !talk) { s.getTracks().forEach(function(x) { x.stop(); }); cb(); return; }      // let go before the microphone was there
       closeMic();      // pressed twice before the first answer
       var m = mic = { s: s, nodes: [], buf: new Float32Array(N), n: 0, acc: 0, cnt: 0, ph: 0, c: { p: 0, i: 0 } };
@@ -2845,7 +2854,7 @@ var RAD = (function() {
     }
   }
   function micSay(n, m) {
-    say(/NotAllowed|Security/.test(n) ? t.blocked : /NotFound|DevicesNotFound|Overconstrained/.test(n) ? t.nodev : /NotReadable|TrackStart|Abort/.test(n) ? t.busy : t.nomic, 60000, true);
+    say(/NotAllowed|Security/.test(n) ? t.blocked : /NotFound|DevicesNotFound|Overconstrained/.test(n) ? t.nodev : /NotReadable|TrackStart|Abort/.test(n) ? t.busy : t.nomic + (n && n !== "NoMic" ? " (" + n + ")" : ""), 60000, true);
   }
   function ready(k) { if (k.go && k.mic && k.st === "wait") { k.st = "rec"; if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) {} } paint(); }
   function down() {
@@ -2876,15 +2885,15 @@ var RAD = (function() {
     lsSet(v);
     if (!v) { halt(); return; }
     if (on) return;
-    on = true; unlock(); connect(); paint();
+    on = true; asked = true; unlock(); connect(); paint();
     // the question for the microphone comes now, not when somebody wants to talk
     askMic();
   }
   function askMic() {
     if (!micAllowed()) micSay("NoMic", "");
-    else navigator.mediaDevices.getUserMedia({ audio: true }).then(function(s) { s.getTracks().forEach(function(x) { x.stop(); }); }, function(e) { if (on) micSay(e && e.name || "Error", e && e.message); });
+    else getMic(true).then(function(s) { s.getTracks().forEach(function(x) { x.stop(); }); }, function(e) { if (on) micSay(e && e.name || "Error", e && e.message); });
   }
-  function show(v) { open = v; if (!v) { if (talk) stopTalk(); closeMic(); } else if (on) { connect(); if (always() && !asked) { asked = true; askMic(); } } paint(); }
+  function show(v) { open = v; if (!v) { if (talk) stopTalk(); closeMic(); } else if (on) { connect(); if (!asked) { asked = true; askMic(); } } paint(); }
 
   /* ---- what is on the screen ---- */
   function css() {
