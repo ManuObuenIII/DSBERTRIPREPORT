@@ -236,7 +236,7 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { pageDone = false; pageShown = false; note("start " + url); }
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { pageDone = false; pageShown = false; RadioService.page(false); note("start " + url); }
 
         @Override
         public void onPageFinished(WebView view, String url) {
@@ -271,6 +271,7 @@ public class MainActivity extends Activity {
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             if (fileCallback != null) { try { fileCallback.onReceiveValue(null); } catch (Exception ignored) { } fileCallback = null; }
             renderGone++;
+            RadioService.page(false);
             String why = "page closed by the phone #" + renderGone + (detail.didCrash() ? " (crashed)" : " (memory)");
             buildWeb();
             note(why);
@@ -400,6 +401,24 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { }
     }
 
+    private void radio(String what, String url, String token) {
+        if ("off".equals(what)) RadioService.off(this);
+        if ("mine".equals(what)) RadioService.page(true);
+        if (!"on".equals(what) || url == null || token == null) return;
+        RadioService.on(this, url, token);
+        // once: Android's own question whether the app may stay on in the background; without the yes some phones stop it after a while
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        if (!RadioService.wanted(this) || pm == null || pm.isIgnoringBatteryOptimizations(getPackageName()) || RadioService.kept(this).getBoolean("asked", false)) return;
+        RadioService.kept(this).edit().putBoolean("asked", true).apply();
+        try { startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) { }
+    }
+
+    @Override
+    protected void onStart() { super.onStart(); RadioService.screen(this, true); }
+
+    @Override
+    protected void onStop() { RadioService.screen(this, false); super.onStop(); }
+
     /** What the page can call: window.AndroidTrip. */
     public class Bridge {
         /** The truck and status now on screen. Empty, or parked at the garage = stop tracking. */
@@ -434,6 +453,10 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() { return appVersion(); }
+
+        /** The push radio (RadioService): "on" = logged in, heard also while the phone is locked; "mine" = the page hears it now; "off" = logged out. */
+        @JavascriptInterface
+        public void radio(final String what, final String url, final String token) { runOnUiThread(() -> MainActivity.this.radio(what, url, token)); }
     }
 
     @Override
