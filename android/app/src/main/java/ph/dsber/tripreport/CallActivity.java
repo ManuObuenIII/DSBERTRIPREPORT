@@ -302,7 +302,10 @@ public class CallActivity extends Activity {
         } catch (Exception ignored) { }
     }
 
-    private void ask() { play(false, "intro", call.optString("kind").toLowerCase(Locale.US), "outro"); }
+    private void ask() {
+        String v = call.optString("v");                       // several recordings in a row (BLOWBAGETS, coding, truck ban)
+        play(false, ("intro," + (v.isEmpty() ? call.optString("kind").toLowerCase(Locale.US) : v) + ",outro").split(","));
+    }
 
     private void answer() {
         if (answered) return;
