@@ -2673,13 +2673,13 @@ var RAD = (function() {
       how: "Pindutin nang matagal ang button habang nagsasalita. Bitawan kapag tapos na.", heard: "Live. Nakakarinig: ", nobody: "Walang nakikinig ngayon: walang ibang naka-connect.", nobody1: "Hindi niya maririnig ngayon: sarado ang app niya o walang signal.",
       busy4: "Marami nang nagsasalita. Sandali lang at subukan ulit.", long: "Naputol: hanggang isang minuto lang ang isang pindot.", who: "Pumili kung sino ang kakausapin.",
       blocked: "Nakaharang ang mikropono. Payagan ang mikropono sa settings ng browser, tapos subukan ulit.", nodev: "Walang makitang mikropono sa device na ito.", busy: "Ginagamit ng ibang app ang mikropono. Isara iyon at subukan ulit.",
-      nomic: "Hindi magamit ang mikropono sa page na ito. Buksan ang DSBER Trip Report app.", link: "Kumokonekta ang radyo…", net: "Mahina ang signal. Kumokonekta ulit ang radyo…", to: "Kausapin", dispatch: "Dispatch" },
+      mute: "Walang tunog mula sa mikropono ninyo. Tingnan kung naka-mute o ibang mikropono ang gamit.", hisMute: "walang tunog ang mikropono niya", nomic: "Hindi magamit ang mikropono sa page na ito. Buksan ang DSBER Trip Report app.", link: "Kumokonekta ang radyo…", net: "Mahina ang signal. Kumokonekta ulit ang radyo…", to: "Kausapin", dispatch: "Dispatch" },
     en: { title: "Radio", off: "The radio is off", on: "On. It plays by itself while the dashboard is open.", onLock: "On. You hear it also while the phone is locked.", others: " more with the radio on", hold: "HOLD<br>TO TALK", wait: "One moment…", talk: "TALK NOW<br><small>Let go when done</small>",
       all: "Everyone", office: "Dispatch", one: "One person…", none: "Live, like a call. Nothing is recorded: only those who are connected now can hear it.", turn: "Turn the radio on", stop: "Turn off", close: "Close", tap: "Press to hear", says: "Talking", last: "Last heard",
       how: "Hold the button (or the space bar) while you talk. Let go when you are done.", heard: "Live. Listening: ", nobody: "Nobody hears you: nobody else is connected.", nobody1: "This person does not hear you now: the app is closed there, or there is no signal.",
       busy4: "Several people are talking. Wait a moment and try again.", long: "Cut off: one minute at a time.", who: "Choose who to talk to.",
       blocked: "The browser blocks the microphone. Press the icon left of the web address, allow the microphone, and try again.", nodev: "No microphone was found on this device. Plug one in or switch it on, and try again.", busy: "Another program is using the microphone. Close it and try again.",
-      nomic: "The microphone does not work on this page. Update the browser, or open the dashboard in Chrome.", link: "The radio is connecting…", net: "Weak connection. The radio is connecting again…", to: "Talk to", dispatch: "Dispatch" }
+      mute: "Your microphone gives no sound. Check if it is muted, or if another microphone is chosen.", hisMute: "no sound comes from his microphone", nomic: "The microphone does not work on this page. Update the browser, or open the dashboard in Chrome.", link: "The radio is connecting…", net: "Weak connection. The radio is connecting again…", to: "Talk to", dispatch: "Dispatch" }
   };
   var LSK = "dsber_radio", RATE = 16000, N = 640, FRAME = 324;      // one piece = 640 samples = 40 ms = 324 bytes
   var o = null, t = TX.tl, on = false, open = false, people = [], online = [], myId = "", to = "ALL", waitTap = false, asked = false, last = "", note = "", noteT = 0, noteBad = false, got = 0;
@@ -2772,16 +2772,42 @@ var RAD = (function() {
   }
 
   /* ---- hearing ---- */
+  var SILENT = 0.002;      // below this a microphone gives nothing at all; a quiet room is above it
   function audio() { if (!ctx) { var A = window.AudioContext || window.webkitAudioContext; if (A) { ctx = new A({ latencyHint: "interactive" }); ctx.onstatechange = function() { if (ctx.state === "running") flush(); }; } } return ctx; }
   function session(x) { try { if (navigator.audioSession && navigator.audioSession.type !== x) navigator.audioSession.type = x; } catch (e) {} }      // iPhone: heard with the silent switch on too
   // The microphone. iPhone refuses it (InvalidStateError) while the page's sound is set to "playback", so that is changed first
   var asking = 0;
   function getMic(c) {
     asking++; clearTimeout(idleT); session("play-and-record");
-    var done = function() { asking--; if (!asking && !mic && !talk) { if (live()) session("playback"); else rest(); } };
+    var done = function() { asking--; if (!asking && !mic && !talk) loud(); };
     var go = function() { return navigator.mediaDevices.getUserMedia({ audio: c }); };
     return go().catch(function(e) { if (!e || e.name !== "InvalidStateError") throw e; session("auto"); return new Promise(function(f) { setTimeout(f, 300); }).then(go); })
       .then(function(s) { setTimeout(done, 0); return s; }, function(e) { done(); throw e; });
+  }
+  // iPhone: with the microphone open (and for a while after it) the sound of the page goes to the small ear speaker, at the volume of a call.
+  // So there the microphone is closed the moment it is not needed, and the sound is put back on the loudspeaker: "playback", and the sound
+  // of the page stopped and started once, which makes the phone choose the speaker again. That needs no tap: it was unlocked before.
+  var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1, kicking = false;
+  function loud() {
+    session("playback");
+    if (ios) kick();
+    if (!live()) rest();
+  }
+  function kick() {
+    var c = ctx; if (!c || kicking || c.state === "closed") return;
+    kicking = true; var end = function() { if (!kicking) return; kicking = false; if (c !== ctx || !live() && !held.length) return;
+      if (c.state === "running") flush(); else { wake(); setTimeout(function() { if (held.length) { waitTap = true; paint(); } }, 700); } };
+    setTimeout(end, 1200);
+    try { c.suspend().then(function() { return c.resume(); }).then(end, end); } catch (e) { end(); }
+  }
+  // The clock of the sound stands still although it says it is running (iPhone, after a change of the speaker): start it again
+  var clk = { at: 0, t: -1, n: 0 };
+  function stuck() {
+    var n = Date.now(); if (ctx.currentTime !== clk.t || n - clk.at > 3000) { if (ctx.currentTime !== clk.t && clk.t >= 0 && n - clk.at < 3000) clk.n = 0; clk.t = ctx.currentTime; clk.at = n; return false; }
+    if (n - clk.at < 600) return false;
+    clk.at = n; clk.t = -1; clk.n++;
+    if (clk.n > 1) { try { ctx.close(); } catch (e) {} ctx = null; for (var k in talks) talks[k].next = 0; }      // a new one; it may need a tap, which the page then asks for
+    return true;
   }
   function wake() {
     clearTimeout(idleT); session(mic || talk || asking ? "play-and-record" : "playback");
@@ -2792,10 +2818,14 @@ var RAD = (function() {
     if (d.byteLength !== FRAME + 2) return;
     got++;
     var n = new DataView(d).getUint16(0, true); if (!talks[n]) return;
-    var f = unpack(new Uint8Array(d, 2));
-    if (ctx && ctx.state === "running" && !held.length) { play(talks[n], f); return; }
-    if (!held.length) { wake(); setTimeout(function() { if (held.length) { waitTap = true; paint(); } }, 700); }
-    held.push([talks[n], f]); if (held.length > 750) held.shift();      // half a minute at most
+    var f = unpack(new Uint8Array(d, 2)), tk = talks[n];
+    for (var q = 0; q < N; q += 4) { var y = f[q] < 0 ? -f[q] : f[q]; if (y > (tk.peak || 0)) tk.peak = y; }
+    tk.cnt = (tk.cnt || 0) + 1; if (tk.cnt === 50 || tk.mute && tk.peak > SILENT) { tk.mute = !(tk.peak > SILENT); paint(); }      // two seconds without any sound: his microphone, not this phone
+    if (!talk && !asking && mic) closeMic();      // somebody else talks now: the loudspeaker is for him
+    if (ctx && ctx.state === "running" && !kicking && stuck()) { held.push([tk, f]); if (ctx) kick(); else { wake(); setTimeout(function() { if (held.length) { waitTap = true; paint(); } }, 700); } return; }
+    if (ctx && ctx.state === "running" && !held.length) { if (!talk && !asking) session("playback"); play(tk, f); return; }
+    if (!held.length && !kicking) { wake(); setTimeout(function() { if (held.length) { waitTap = true; paint(); } }, 700); }
+    held.push([tk, f]); if (held.length > 750) held.shift();      // half a minute at most
   }
   function flush() { if (!ctx || ctx.state !== "running") return; waitTap = false; var l = held; held = []; l.forEach(function(x) { play(x[0], x[1], true); }); for (var n in talks) if (talks[n].over) endOf(n); paint(); }
   // The pieces are put one behind the other on the clock of the sound, 0.12 s behind the voice so that small delays of the network are not heard
@@ -2840,12 +2870,14 @@ var RAD = (function() {
   function closeMic() {
     clearTimeout(micT); var m = mic; mic = null; if (!m) return;
     m.nodes.forEach(function(x) { try { x.disconnect(); } catch (e) {} if (x.port) x.port.onmessage = null; }); m.s.getTracks().forEach(function(x) { x.stop(); });
-    if (live()) session("playback"); else rest();
+    if (!talk) loud();
   }
   // What the microphone gives, at the speed of the device → 16,000 a second → pieces of 40 ms, while somebody holds the button
   function voice(m, x) {
     if (m !== mic || !talk || !talk.mic) return;
     var r = ctx.sampleRate / RATE;
+    for (var q = 0; q < x.length; q += 4) { var y = x[q] < 0 ? -x[q] : x[q]; if (y > (talk.peak || 0)) talk.peak = y; }
+    if (talk.st === "rec" && Date.now() - talk.d0 > 2500 && !talk.told && !(talk.peak > SILENT)) { talk.told = true; say(t.mute, 15000, true); }
     for (var j = 0; j < x.length; j++) {
       m.acc += x[j]; m.cnt++; m.ph++;
       if (m.ph < r) continue;
@@ -2873,7 +2905,7 @@ var RAD = (function() {
     if (k.st === "wait" || Date.now() - k.d0 < 350) { stopTalk(); if (!noteBad) say(t.how, 6000); return; }
     k.st = "end"; setTimeout(function() { if (talk === k) stopTalk(); }, 180); paint();
   }
-  function stopTalk() { if (!talk) return; talk = null; send({ k: "over" }); clearTimeout(micT); micT = setTimeout(closeMic, 15000); paint(); }
+  function stopTalk() { if (!talk) return; talk = null; send({ k: "over" }); clearTimeout(micT); if (ios || live()) closeMic(); else micT = setTimeout(closeMic, 15000); paint(); }
 
   /* ---- on and off ---- */
   // Everything stops: the radio was turned off, or nobody is logged in any more
@@ -2952,7 +2984,7 @@ var RAD = (function() {
     el("radOn").hidden = on || always(); el("radOff").hidden = !on || always(); el("radBody").hidden = el("radHow").hidden = !on;
     var s = el("radSay"), k = talk && talk.st, more = online.filter(function(x) { return x !== myId; }).length;
     s.className = "rs" + (lv || k === "rec" && !note ? " live" : note && noteBad && !waitTap ? " bad" : "");
-    s.textContent = !on ? note || t.off : waitTap ? t.tap : lv ? "🔊 " + t.says + ": " + who(lv) : note || (k === "rec" ? t.heard + talk.heard : !linked ? t.link : (last ? t.last + ": " + last : nat ? t.onLock : t.on) + (more ? " · " + more + t.others : ""));
+    s.textContent = !on ? note || t.off : waitTap ? t.tap : lv ? "🔊 " + t.says + ": " + who(lv) + (lv.mute ? " · " + t.hisMute : "") : note || (k === "rec" ? t.heard + talk.heard : !linked ? t.link : (last ? t.last + ": " + last : nat ? t.onLock : t.on) + (more ? " · " + more + t.others : ""));
     if (!on) return;
     var one = el("radOne"), sig = people.map(function(x) { return x.id + (online.indexOf(x.id) > -1 ? "+" : ""); }).join();
     one.hidden = !people.length;
