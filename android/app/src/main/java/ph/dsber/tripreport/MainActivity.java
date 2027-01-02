@@ -192,6 +192,14 @@ public class MainActivity extends Activity {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         final boolean full = Build.VERSION.SDK_INT >= 34 && nm != null && !nm.canUseFullScreenIntent();
         final boolean over = Build.VERSION.SDK_INT >= 29 && !android.provider.Settings.canDrawOverlays(this);
+        // the crew may say the answer to a call (hands-free while driving): needs the microphone
+        if (visible && !isFinishing() && !p.getBoolean("askMic", false) && !has(Manifest.permission.RECORD_AUDIO)) {
+            p.edit().putBoolean("askMic", true).apply();
+            new android.app.AlertDialog.Builder(this).setCancelable(false).setTitle("Payagan ang mikropono")
+                    .setMessage("Para masagot ninyo ang Central Dispatch sa pagsasalita lang, nang hindi hinahawakan ang phone habang nagmamaneho. Bukas lang ang mikropono pagkatapos ng tanong sa tawag.")
+                    .setPositiveButton("Sige", (d, w) -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_FILE + 100)).show();
+            return;
+        }
         final String key = full ? "askFull" : over ? "askOver" : "";
         if (key.isEmpty() || p.getBoolean(key, false) || !visible || isFinishing()) return;
         p.edit().putBoolean(key, true).apply();

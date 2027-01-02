@@ -25,7 +25,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -62,7 +66,10 @@ public class CallActivity extends Activity {
 
     private JSONObject call;
     private LinearLayout root, answers;
-    private TextView top, question;
+    private final java.util.Map<String, Button> buttons = new java.util.HashMap<>();
+    private TextView top, question, mic;
+    private SpeechRecognizer ear;
+    private String heard = "";
     private MediaPlayer player;
     private TextToSpeech tts;
     private boolean answered, done, sending;
@@ -166,6 +173,8 @@ public class CallActivity extends Activity {
 
     // ---------------------------------------------------------------- the screen
 
+    private boolean flag(String k) { String v = call == null ? "" : call.optString(k); return "1".equals(v) || "true".equals(v); }
+
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     private TextView text(String s, float size, int color, boolean bold) {
@@ -212,6 +221,10 @@ public class CallActivity extends Activity {
         drawRinging();
         if (i.getBooleanExtra("answer", false)) { answer(); return; }
         if (i.getBooleanExtra("sound", false)) ringHere();
+        if (flag("auto")) {                                    // the driver of a truck on the road: picks up by itself, he does not touch the phone
+            final String id = call.optString("id");
+            MAIN.postDelayed(() -> { if (!answered && !done && !isFinishing() && call != null && id.equals(call.optString("id"))) answer(); }, 10_000L);
+        }
     }
 
     private void base() {
@@ -267,6 +280,7 @@ public class CallActivity extends Activity {
 
     private void quiet() {
         seq++;
+        deaf();
         try { if (player != null) { player.release(); player = null; } } catch (Exception ignored) { }
         try { Vibrator vb = (Vibrator) getSystemService(VIBRATOR_SERVICE); if (vb != null) vb.cancel(); } catch (Exception ignored) { }
         try { if (tts != null) tts.stop(); } catch (Exception ignored) { }
@@ -279,7 +293,12 @@ public class CallActivity extends Activity {
 
     private void next(final int my, final boolean loop, final String[] names, final int i) {
         if (my != seq || isFinishing()) return;
-        if (i >= names.length) { if ("CUSTOM".equals(call.optString("kind")) && answered && !done) speak(call.optString("q")); return; }
+        if (i >= names.length) {
+            if (!answered || done || sending || loop) return;
+            String k = call.optString("kind");
+            if (names.length > 1 && ("CUSTOM".equals(k) || "AHEAD".equals(k))) speak(call.optString("q")); else if (names.length == 1) listen(1 + heardTries); else listen(0);
+            return;
+        }
         try {
             final MediaPlayer p = new MediaPlayer(); player = p;
             p.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
@@ -293,18 +312,83 @@ public class CallActivity extends Activity {
     /** The office's own text: read by the phone's Filipino voice when it has one (it is on the screen anyway). */
     private void speak(final String s) {
         final int my = seq;
+        final Runnable then = () -> MAIN.post(() -> { if (my == seq && answered && !done && !sending) listen(0); });
         try {
             tts = new TextToSpeech(this, st -> {
-                if (st != TextToSpeech.SUCCESS || my != seq || tts == null) return;
-                if (tts.setLanguage(new Locale("fil", "PH")) < TextToSpeech.LANG_AVAILABLE) return;
+                if (st != TextToSpeech.SUCCESS || my != seq || tts == null) { then.run(); return; }
+                if (tts.setLanguage(new Locale("fil", "PH")) < TextToSpeech.LANG_AVAILABLE) { then.run(); return; }
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override public void onStart(String u) { }
+                    @Override public void onDone(String u) { then.run(); }
+                    @Override public void onError(String u) { then.run(); }
+                });
                 tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "dc");
             });
-        } catch (Exception ignored) { }
+        } catch (Exception e) { then.run(); }
+    }
+
+    // ---------------------------------------------------------------- the answer may also be said
+
+    private int heardTries;
+
+    private boolean canListen() {
+        return flag("voice") && SpeechRecognizer.isRecognitionAvailable(this) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void deaf() {
+        if (ear != null) { try { ear.cancel(); ear.destroy(); } catch (Exception ignored) { } ear = null; }
+        if (mic != null) mic.setVisibility(View.GONE);
+    }
+
+    /** Opens the microphone after the question; the words go to the server, which finds the answer they mean. Three tries, then the buttons stay. */
+    private void listen(final int n) {
+        if (!answered || done || sending || isFinishing() || n > 2 || !canListen()) return;
+        deaf(); heardTries = n;
+        final int my = seq;
+        try {
+            ear = SpeechRecognizer.createSpeechRecognizer(this);
+            ear.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle b) { if (my == seq && mic != null) { mic.setText("\uD83C\uDFA4 Nakikinig. Sabihin ang sagot."); mic.setVisibility(View.VISIBLE); } }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float v) { }
+                @Override public void onBufferReceived(byte[] b) { }
+                @Override public void onEndOfSpeech() { }
+                @Override public void onPartialResults(Bundle b) { }
+                @Override public void onEvent(int t, Bundle b) { }
+                @Override public void onError(int e) { if (my == seq) { if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) deaf(); else again(n); } }
+                @Override public void onResults(Bundle b) {
+                    if (my != seq || done || sending) return;
+                    java.util.ArrayList<String> l = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (l == null || l.isEmpty()) { again(n); return; }
+                    if (mic != null) mic.setText("\u201C" + l.get(0) + "\u201D");
+                    JSONArray a = new JSONArray(); for (int i = 0; i < Math.min(5, l.size()); i++) a.put(l.get(i));
+                    send("say", a, 2, r -> {
+                        if (my != seq || done || sending) return;
+                        String k = r == null ? "" : r.optString("k");
+                        Button hit = k.isEmpty() ? null : buttons.get(k);
+                        if (hit == null) { again(n); return; }
+                        heard = r.optString("heard");
+                        pick(k, hit);
+                    });
+                }
+            });
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fil-PH").putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fil-PH")
+                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+            ear.startListening(i);
+        } catch (Exception e) { deaf(); }
+    }
+
+    private void again(int n) {
+        deaf();
+        if (n < 2 && answered && !done && !sending) { heardTries = n; play(false, "ulit"); }
     }
 
     private void ask() {
+        heardTries = 0;
         String v = call.optString("v");                       // several recordings in a row (BLOWBAGETS, coding, truck ban)
-        play(false, ("intro," + (v.isEmpty() ? call.optString("kind").toLowerCase(Locale.US) : v) + ",outro").split(","));
+        play(false, ("intro," + (v.isEmpty() ? call.optString("kind").toLowerCase(Locale.US) : v) + (canListen() ? ",sabihin" : ",outro")).split(","));
     }
 
     private void answer() {
@@ -318,6 +402,8 @@ public class CallActivity extends Activity {
         root.addView(text("\uD83D\uDE9A " + call.optString("plate"), 17, 0xFFFDE68A, true), lp(-2, -2, dp(4)));
         question = text(call.optString("q"), 19, Color.WHITE, true); question.setBackground(shape(0x22FFFFFF, dp(18))); question.setPadding(dp(14), dp(13), dp(14), dp(13));
         root.addView(question, lp(-1, -2, dp(12)));
+        mic = text("", 17, 0xFFFDE68A, true); mic.setVisibility(View.GONE); root.addView(mic, lp(-1, -2, dp(8)));
+        buttons.clear(); heard = "";
         answers = new LinearLayout(this); answers.setOrientation(LinearLayout.VERTICAL); root.addView(answers, lp(-1, -2, dp(8)));
         try {
             JSONArray o = call.optJSONArray("o"); if (o == null) o = new JSONArray(call.optString("o", "[]"));
@@ -328,6 +414,7 @@ public class CallActivity extends Activity {
                 bt.setAllCaps(false); bt.setText(x.optString("t")); bt.setTextSize(19); bt.setTypeface(Typeface.DEFAULT_BOLD); bt.setMinHeight(dp(56)); bt.setStateListAnimator(null);
                 bt.setTextColor(bad ? Color.WHITE : 0xFF0D2A5C); bt.setBackground(shape(bad ? 0xFFDC2626 : Color.WHITE, dp(16)));
                 bt.setOnClickListener(v -> pick(x.optString("k"), bt));
+                buttons.put(x.optString("k"), bt);
                 answers.addView(bt, lp(-1, -2, dp(9)));
             }
         } catch (Exception ignored) { }
@@ -392,8 +479,10 @@ public class CallActivity extends Activity {
         } catch (Exception e) { return null; }
     }
 
-    private void send(final String what, final String code, final int tries, final Got got) {
-        final JSONObject at = "pick".equals(what) ? where() : null;
+    private void send(final String what, final Object code, final int tries, final Got got) {
+        JSONObject loc = "pick".equals(what) ? where() : null;
+        if ("pick".equals(what) && !heard.isEmpty()) { try { if (loc == null) loc = new JSONObject(); loc.put("heard", heard); } catch (Exception ignored) { } }
+        final JSONObject at = loc;
         final String api = call.optString("api").startsWith("https://") ? call.optString("api") : "https://34-143-242-183.sslip.io/trip/exec", key = call.optString("key"), id = call.optString("id");
         new Thread(() -> {
             for (int n = 0; n < tries; n++) {
