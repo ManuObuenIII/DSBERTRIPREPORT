@@ -784,6 +784,17 @@
       .combo.locked .combo-btns { display: none; }
       .combo-lock { display: none; position: absolute; right: 13px; top: 50%; transform: translateY(-50%); font-size: 16px; pointer-events: none; }
       .combo.locked .combo-lock { display: block; animation: pop .35s cubic-bezier(.34, 1.56, .64, 1); }
+      .addr-card { display: flex; gap: 10px; align-items: flex-start; margin-top: 8px; padding: 11px 12px; border: 1.5px solid #bfdbfe; border-radius: 14px; background: #eff6ff; color: var(--ink); animation: addrIn .25s var(--ease); }
+      .addr-slot:has(> .addr-card[hidden]) { display: none; }
+      .addr-card[hidden] { display: none; }
+      .addr-card.none { border-color: #fcd34d; background: #fffbeb; }
+      .addr-card .ad-ic { font-size: 20px; line-height: 1.2; }
+      .addr-card .ad-tx { flex: 1; min-width: 0; }
+      .addr-card small { display: block; font-size: 11.5px; font-weight: 800; color: var(--sub); }
+      .addr-card b { display: block; margin-top: 2px; font-size: 15px; font-weight: 800; line-height: 1.35; overflow-wrap: anywhere; }
+      .addr-card button { margin-top: 8px; min-height: 40px; padding: 8px 14px; border: 1.5px solid #93c5fd; border-radius: 12px; background: #fff; color: #1d4ed8; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
+      @keyframes addrIn { from { opacity: 0; transform: translateY(-4px); } }
+      @media (prefers-reduced-motion: reduce) { .addr-card { animation: none; } }
       .lock-hint { display: flex; gap: 6px; align-items: flex-start; margin-top: 7px; font-size: 11.5px; font-weight: 700; color: var(--sub); line-height: 1.4; }
       .lock-hint.warn { color: #9a3412; }
 
@@ -1874,6 +1885,7 @@
         <div class="collapse" id="destWrap"><div>
           <label for="statusDestination" class="lbl req">Piliin ang Destinasyon</label>
           <select id="statusDestination"><option value="">Kinukuha ang mga destinasyon…</option></select>
+            <div class="addr-card" id="statusDestinationAddr" role="status" aria-live="polite" hidden></div>
           <label class="tk-toggle" id="sDrop2Toggle" for="statusDrop2On">
             <input type="checkbox" id="statusDrop2On">
             <span class="tk-switch" aria-hidden="true"></span>
@@ -1882,6 +1894,7 @@
           <div id="statusDrop2Box" hidden>
             <label for="statusDrop2" class="lbl req">2nd Drop</label>
             <select id="statusDrop2"><option value="">Kinukuha ang mga destinasyon…</option></select>
+            <div class="addr-card" id="statusDrop2Addr" role="status" aria-live="polite" hidden></div>
             <div class="lock-hint">🧭 Ang pinakamalayong drop ang batayan ng budget, sahod at billing. Pagkatapos ng Unloading End sa 1st drop, pindutin ulit ang On The Way Destination papunta sa 2nd drop.</div>
           </div>
           <div id="gcashBox">
@@ -2337,6 +2350,7 @@
               </div>
               <div><label class="lbl req" for="client">Client</label><select id="client"><option value="">Pumili</option></select></div>
               <div><label class="lbl req" for="destination">Destination</label><select id="destination"><option value="">Pumili</option></select></div>
+              <div style="grid-column:1/-1" class="addr-slot"><div class="addr-card" id="destinationAddr" role="status" aria-live="polite" hidden></div></div>
             </div>
             <label class="tk-toggle" id="drop2Toggle" for="drop2On">
               <input type="checkbox" id="drop2On">
@@ -2346,6 +2360,7 @@
             <div id="drop2Box" hidden>
               <label class="lbl req" for="destination2">2nd Drop</label>
               <select id="destination2"><option value="">Pumili</option></select>
+              <div class="addr-card" id="destination2Addr" role="status" aria-live="polite" hidden></div>
             </div>
           </div>
 
@@ -4612,7 +4627,7 @@ var RAD = (function() {
         sync();
         return api;
       }
-      function syncCombo(el) { if (el && el._combo) el._combo.sync(); }
+      function syncCombo(el) { if (el && el._combo) el._combo.sync(); if (el && el._addr) el._addr(); }
       function fieldEl(el) { return el && el._combo ? el._combo.input : el; }
 
       function flagInvalid(el) {
@@ -5730,7 +5745,7 @@ var RAD = (function() {
           if (data.defaultOptions) state.defaults = data.defaultOptions;
           state.lists = {
             plates: data.plates || [], manpower: data.manpower || [],
-            clients: data.clients || [], destinations: data.destinations || [],
+            clients: data.clients || [], destinations: data.destinations || [], destAddress: data.destAddress || null,
             subconPlates: data.subconPlates || []
           };
           try { Coord.set(data.coordinators || [], data.coordDuty); } catch (e) {}
@@ -6151,7 +6166,7 @@ var RAD = (function() {
             $('gcashBox').hidden = isSubconPlate(state.plate);     // subcon trucks don't get a budget from DSBER
             if (!$('statusGcash').value) $('statusGcash').value = recall('gcash');
           }
-          else { dest.classList.remove('open'); $('statusDestination').value = ''; setStatusDrop2(false); }
+          else { dest.classList.remove('open'); $('statusDestination').value = ''; syncCombo($('statusDestination')); setStatusDrop2(false); }
           var cw = $('clientWrap');
           if (st === 'On The Way Source') {
             cw.classList.add('open');
@@ -11000,14 +11015,37 @@ var RAD = (function() {
           return { bind: bind, open: open };
         })();
 
+        /* ---- The address of the chosen destination, shown before the crew confirms. map = with a button to see it on the map. ---- */
+        function bindDestAddress(id, map) {
+          var sel = $(id), box = $(id + 'Addr'), shown = null;
+          function draw() {
+            var v = sel.value, all = state.lists.destAddress;
+            if (!v || !all) { box.hidden = true; shown = null; return; }          // an older list saved on the phone has no addresses yet
+            var addr = all[v] || '', k = v + '|' + addr;
+            if (k === shown) return;
+            shown = k; box.hidden = false; box.className = 'addr-card' + (addr ? '' : ' none'); box.textContent = '';
+            var ic = document.createElement('span'), tx = document.createElement('div'), s = document.createElement('small'), b = document.createElement('b');
+            ic.className = 'ad-ic'; ic.textContent = addr ? '📍' : '⚠️'; tx.className = 'ad-tx';
+            s.textContent = addr ? 'Tama ba ang address?' : 'Walang naka-save na address';
+            b.textContent = addr || 'Itanong muna sa coordinator bago i-submit.';
+            tx.appendChild(s); tx.appendChild(b);
+            if (map) {
+              var m = document.createElement('button'); m.type = 'button'; m.textContent = '🗺️ Tingnan ang Mapa';
+              m.addEventListener('click', function () { openMapFor(v, m); }); tx.appendChild(m);
+            }
+            box.appendChild(ic); box.appendChild(tx);
+          }
+          sel._addr = draw; sel.addEventListener('change', draw); draw();
+        }
+
         /* ---- 2nd drop (status at Invoice Out, and the trip report) ---- */
         function setStatusDrop2(on) {
           $('statusDrop2On').checked = !!on; $('statusDrop2Box').hidden = !on; $('sDrop2Toggle').classList.toggle('on', !!on);
-          if (!on) { $('statusDrop2').value = ''; $('statusDrop2').classList.remove('invalid'); }
+          if (!on) { $('statusDrop2').value = ''; syncCombo($('statusDrop2')); $('statusDrop2').classList.remove('invalid'); }
         }
         function setDrop2(on) {
           $('drop2On').checked = !!on; $('drop2Box').hidden = !on; $('drop2Toggle').classList.toggle('on', !!on);
-          if (!on) { $('destination2').value = ''; $('destination2').classList.remove('invalid'); }
+          if (!on) { $('destination2').value = ''; syncCombo($('destination2')); $('destination2').classList.remove('invalid'); }
         }
         function tripDrop2() { return $('drop2On').checked ? $('destination2').value : ''; }
 
@@ -11452,6 +11490,7 @@ var RAD = (function() {
             $(id).addEventListener('change', function () { setPhoto(id, this.files && this.files[0]); });
           });
           $('dieselMoreInput').addEventListener('change', function () { addDieselMore(this.files && this.files[0]); this.value = ''; });
+          bindDestAddress('statusDestination', true); bindDestAddress('statusDrop2', true); bindDestAddress('destination'); bindDestAddress('destination2');
           // 2nd drop and tukod
           $('statusDrop2On').addEventListener('change', function () { setStatusDrop2(this.checked); Sound.tick(); });
           $('drop2On').addEventListener('change', function () { setDrop2(this.checked); refreshTukodSite(); updateTukod(); Sound.tick(); });
