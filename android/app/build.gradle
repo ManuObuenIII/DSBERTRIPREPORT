@@ -40,6 +40,10 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    // the recorded sentences of Central Dispatch, shared with the page (the voice folder of this repository)
+    sourceSets { main { assets.srcDirs += ['../../voice'] } }
+    androidResources { noCompress 'mp3' }
+
     lint {
         abortOnError false
         checkReleaseBuilds false

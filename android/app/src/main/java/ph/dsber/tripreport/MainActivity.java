@@ -2,6 +2,7 @@ package ph.dsber.tripreport;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -36,6 +37,7 @@ public class MainActivity extends Activity {
     static final String APP_URL = "https://manuobueniii.github.io/DSBERTRIPREPORT/app.html";
     static final int REQ_FILE = 51, REQ_START = 61, REQ_GEO = 62, REQ_WEB = 63, REQ_TRACK = 64;
 
+    static volatile String pendingGo = "";   // what the page should open next (after a call, or when the truck starts to move)
     static volatile boolean visible;   // on screen now: the page shows new messages itself, no notification needed
 
     private WebView web;
@@ -160,7 +162,46 @@ public class MainActivity extends Activity {
         loadPage();
         askStartPermissions();
         MsgService.channel(this);
+        CallActivity.channel(this);
         MsgService.fetchToken(this);
+        takeIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); takeIntent(i); }
+
+    /** Opened by a call's answer ("status", "report", "por", "maint") or by the moving truck ("map"). */
+    private void takeIntent(Intent i) {
+        String go = i == null ? null : i.getStringExtra("go");
+        if (go == null || go.isEmpty()) return;
+        i.removeExtra("go");
+        pendingGo = go;
+        boolean map = "map".equals(go);
+        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(map); setTurnScreenOn(map); }
+        if (map) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        tellPage();
+    }
+
+    private void tellPage() {
+        if (web != null && !pendingGo.isEmpty()) try { web.evaluateJavascript("window.DSPGO&&DSPGO()", null); } catch (Exception ignored) { }
+    }
+
+    /** Once: the permissions a ringing call and the live map need to come up by themselves. */
+    private void askPopUps() {
+        final android.content.SharedPreferences p = getSharedPreferences("page", MODE_PRIVATE);
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        final boolean full = Build.VERSION.SDK_INT >= 34 && nm != null && !nm.canUseFullScreenIntent();
+        final boolean over = Build.VERSION.SDK_INT >= 29 && !android.provider.Settings.canDrawOverlays(this);
+        final String key = full ? "askFull" : over ? "askOver" : "";
+        if (key.isEmpty() || p.getBoolean(key, false) || !visible || isFinishing()) return;
+        p.edit().putBoolean(key, true).apply();
+        new android.app.AlertDialog.Builder(this).setCancelable(false)
+                .setTitle(full ? "Payagan ang tawag ng Central Dispatch" : "Payagan ang live map na lumabas nang kusa")
+                .setMessage(full ? "Sa susunod na screen, i-ON ang DSBER Trip Report para tumunog at lumabas ang tawag kahit naka-lock ang phone."
+                        : "Sa susunod na screen, hanapin ang DSBER Trip Report at i-ON. Lalabas nang kusa ang live map kapag umandar na ang truck.")
+                .setPositiveButton("Buksan ang settings", (d, w) -> {
+                    try { startActivity(new Intent(full ? "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT" : android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) { }
+                }).show();
     }
 
     /** The full-screen page. Also used to start over when the page's renderer was closed by the phone. */
@@ -437,6 +478,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 startTracking(p, st, a);
+                web.postDelayed(MainActivity.this::askPopUps, 9000);
             });
         }
 
@@ -453,6 +495,14 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() { return appVersion(); }
+
+        /** The open page found a call from Central Dispatch: this app's own ringing screen shows it. */
+        @JavascriptInterface
+        public void call(final String json) { try { CallActivity.ring(MainActivity.this, new org.json.JSONObject(json)); } catch (Exception ignored) { } }
+
+        /** What to open now ("map", "status", "report", ...), once. */
+        @JavascriptInterface
+        public String takeGo() { String g = pendingGo; pendingGo = ""; return g; }
 
         /** The push radio (RadioService): "on" = logged in, heard also while the phone is locked; "mine" = the page hears it now; "off" = logged out. */
         @JavascriptInterface
@@ -471,6 +521,7 @@ public class MainActivity extends Activity {
         MsgService.clear(this);
         if (web == null) return;
         web.onResume();
+        web.postDelayed(this::tellPage, 300);
         // Back from the camera, gallery or a settings screen: if the page came back empty (white), load it again.
         web.postDelayed(() -> {
             if (web == null || fileCallback != null || !pageDone) return;   // still loading: leave it

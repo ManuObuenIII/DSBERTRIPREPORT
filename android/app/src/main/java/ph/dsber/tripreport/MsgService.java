@@ -76,14 +76,21 @@ public class MsgService extends FirebaseMessagingService {
     public void onMessageReceived(RemoteMessage m) {
         try {
             Map<String, String> d = m.getData();
+            if ("call".equals(d.get("kind"))) {               // Central Dispatch is calling: ring (CallActivity)
+                org.json.JSONObject c = new org.json.JSONObject();
+                for (Map.Entry<String, String> e : d.entrySet()) c.put("topic".equals(e.getKey()) ? "kind" : "call".equals(e.getKey()) ? "id" : "kind".equals(e.getKey()) ? "push" : e.getKey(), e.getValue());
+                CallActivity.ring(this, c);
+                return;
+            }
+            if ("callend".equals(d.get("kind"))) { CallActivity.stop(this, String.valueOf(d.get("call"))); return; }     // the other crew member answered
             String title = d.get("title"), body = d.get("body"), room = d.get("room");
             if (title == null && m.getNotification() != null) { title = m.getNotification().getTitle(); body = m.getNotification().getBody(); }
             if ((title == null || title.isEmpty()) && (body == null || body.isEmpty())) return;
-            if (MainActivity.visible) return;          // the page itself shows it
+            if (MainActivity.visible && !"remind".equals(d.get("kind"))) return;          // the page itself shows it
             channel(this);
             Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             if (room != null) open.putExtra("room", room);
-            int id = room == null ? 2 : (room.hashCode() & 0x0FFFFFFF) + 10;     // one notification per conversation
+            int id = room == null ? ("remind".equals(d.get("kind")) ? 3 : 2) : (room.hashCode() & 0x0FFFFFFF) + 10;     // one notification per conversation
             PendingIntent tap = PendingIntent.getActivity(this, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
             b.setContentTitle(title == null || title.isEmpty() ? "DSBER Trip Report" : title)
