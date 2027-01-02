@@ -2495,6 +2495,126 @@
       </div>
     </div>
 
+    <!-- ============ CENTRAL DISPATCH: incoming call from the system ============ -->
+<style>
+#dcall { position: fixed; inset: 0; z-index: 2147482000; display: none; flex-direction: column; align-items: center; color: #fff; text-align: center; overflow-y: auto;
+  padding: calc(34px + env(safe-area-inset-top)) 22px calc(26px + env(safe-area-inset-bottom)); background: radial-gradient(120% 70% at 50% 0%, #1d4ed8 0%, #0d2a5c 48%, #071431 100%); font-family: inherit; }
+#dcall.on { display: flex; }
+#dcall * { box-sizing: border-box; }
+#dcall .dc-k { font-size: 15px; color: #bfd3ff; font-weight: 600; }
+#dcall .dc-av { position: relative; width: 124px; height: 124px; margin: 30px 0 20px; flex: none; }
+#dcall .dc-av span { position: absolute; inset: 0; border-radius: 50%; background: #fff; color: #0d2a5c; display: flex; align-items: center; justify-content: center; font-size: 58px; z-index: 1; }
+#dcall .dc-av i { position: absolute; inset: 0; border-radius: 50%; border: 3px solid rgba(255,255,255,.55); opacity: 0; }
+#dcall.ring .dc-av i { animation: dcp 2s ease-out infinite; } #dcall.ring .dc-av i:nth-child(2) { animation-delay: 1s; }
+#dcall h2 { margin: 0; font-size: 28px; line-height: 1.15; font-weight: 800; color: #fff; }
+#dcall .dc-pl { margin-top: 8px; font-size: 18px; font-weight: 700; color: #fde68a; }
+#dcall .dc-ans { margin-top: auto; border: 0; background: none; color: #fff; font: inherit; font-size: 17px; font-weight: 800; display: flex; flex-direction: column; align-items: center; gap: 12px; cursor: pointer; padding: 10px 40px; }
+#dcall .dc-ans b { width: 86px; height: 86px; border-radius: 50%; background: #16a34a; display: flex; align-items: center; justify-content: center; font-size: 38px; box-shadow: 0 10px 30px rgba(22,163,74,.5); animation: dcb 1.1s ease-in-out infinite; }
+#dcall .dc-safe { margin: 18px 0 0; font-size: 14px; color: #cfe0ff; }
+#dcall .dc-q { display: none; width: 100%; max-width: 480px; margin-top: 4px; }
+#dcall .dc-q p { white-space: pre-line; margin: 0 0 18px; background: rgba(255,255,255,.12); border-radius: 18px; padding: 13px 14px; font-size: 19px; line-height: 1.3; font-weight: 700; }
+#dcall .dc-o button { display: block; width: 100%; min-height: 56px; margin: 0 0 9px; border: 0; border-radius: 16px; background: #fff; color: #0d2a5c; font: inherit; font-size: 19px; font-weight: 800; padding: 12px 16px; cursor: pointer; }
+#dcall .dc-o button.bad { background: #dc2626; color: #fff; }
+#dcall .dc-o button:disabled { opacity: .45; }
+#dcall .dc-o button.sel { opacity: 1; background: #16a34a; color: #fff; }
+#dcall .dc-re { border: 1px solid rgba(255,255,255,.4); background: none; color: #fff; font: inherit; font-size: 15px; font-weight: 700; border-radius: 99px; padding: 10px 20px; margin-top: 4px; cursor: pointer; }
+#dcall .dc-done { display: none; margin-top: 8px; font-size: 21px; line-height: 1.4; font-weight: 700; max-width: 440px; }
+#dcall.talk .dc-av { width: 74px; height: 74px; margin: 14px 0 10px; } #dcall.talk .dc-av span { font-size: 34px; }
+#dcall.talk .dc-ans, #dcall.talk .dc-safe { display: none; } #dcall.talk .dc-q { display: block; } #dcall.talk h2 { font-size: 21px; }
+#dcall.fin .dc-q { display: none; } #dcall.fin .dc-done { display: block; }
+@keyframes dcp { 0% { transform: scale(1); opacity: .8; } 100% { transform: scale(1.9); opacity: 0; } }
+@keyframes dcb { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-9px); } }
+@media (prefers-reduced-motion: reduce) { #dcall .dc-av i, #dcall .dc-ans b { animation: none !important; } }
+</style>
+<div id="dcall" role="alertdialog" aria-modal="true" aria-labelledby="dcName">
+  <div class="dc-k" id="dcK">Tumatawag…</div>
+  <div class="dc-av"><i></i><i></i><span>📞</span></div>
+  <h2 id="dcName">Central Dispatch</h2>
+  <div class="dc-pl" id="dcPl"></div>
+  <div class="dc-q"><p id="dcQ"></p><div class="dc-o" id="dcO"></div><button type="button" class="dc-re" id="dcRe">🔊 Ulitin ang tanong</button></div>
+  <div class="dc-done" id="dcDone"></div>
+  <button type="button" class="dc-ans" id="dcAns"><b>📞</b>Sagutin</button>
+  <div class="dc-safe">Kung nagmamaneho, ang helper ang pasagutin o huminto muna sa ligtas na lugar.</div>
+</div>
+<script>
+/* Central Dispatch calls this phone: it rings, a recorded voice asks, the crew taps an answer. There is no Decline button: an unanswered
+   call stops by itself and the system calls again. In the Android app (1.13+) the app's own ringing screen does this, also with the phone locked.
+   cfg: { poll() → Promise(call|null), send(call, what, code) → Promise, voice(name) → address of a recording, native(call) → true when the app shows it, done(result) } */
+var DCALL = (function () {
+  var cfg, cur = null, seen = {}, au = null, ringT = 0, busy = false, seq = 0, $ = function (id) { return document.getElementById(id); };
+  function hush() { seq++; if (au) { try { au.pause(); } catch (e) {} } try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {} try { if (navigator.vibrate) navigator.vibrate(0); } catch (e) {} clearInterval(ringT); }
+  function play(names, loop) {
+    hush(); var my = seq, i = 0;
+    au = au || new Audio();
+    (function next() {
+      if (my !== seq || i >= names.length) return;
+      au.onended = au.onerror = null; au.src = cfg.voice(names[i++]); au.loop = !!loop;
+      au.onended = function () { if (my === seq) next(); };
+      au.onerror = function () { if (my === seq) setTimeout(next, 200); };
+      var p = au.play(); if (p && p.catch) p.catch(function () {});
+    })();
+  }
+  function ask() {
+    play(['intro'].concat(cur.v ? String(cur.v).split(',') : [cur.kind.toLowerCase()], ['outro']));
+    if (cur.kind === 'CUSTOM' && window.speechSynthesis && window.SpeechSynthesisUtterance) {     // the office's own text: read by the phone when it can
+      var v = speechSynthesis.getVoices().filter(function (x) { return /^(fil|tl)/i.test(x.lang); })[0], my = seq;
+      if (v) setTimeout(function () { if (my !== seq) return; var u = new SpeechSynthesisUtterance(cur.q); u.voice = v; u.lang = v.lang; speechSynthesis.speak(u); }, 9500);
+    }
+  }
+  function close() { hush(); cur = null; $('dcall').className = ''; }
+  function show(c) {
+    cur = c; seen[c.id] = 1; busy = false;
+    $('dcPl').textContent = '🚚 ' + c.plate; $('dcQ').textContent = c.q; $('dcK').textContent = c.late ? 'Hindi nasagot na tawag' : 'Tumatawag…';
+    var box = $('dcO'); box.innerHTML = '';
+    c.o.forEach(function (o) { var b = document.createElement('button'); b.type = 'button'; b.textContent = o.t; if (o.k === 'PROBLEM') b.className = 'bad'; b.onclick = function () { pick(o, b); }; box.appendChild(b); });
+    $('dcall').className = 'on ring';
+    if (c.late) { answer(); return; }
+    play(['ring'], true);
+    var buzz = function () { try { if (navigator.vibrate) navigator.vibrate([700, 400, 700]); } catch (e) {} }; buzz(); ringT = setInterval(buzz, 3200);
+    var id = c.id; setTimeout(function () { if (cur && cur.id === id && $('dcall').classList.contains('ring')) { close(); } }, Math.max(5000, c.ring - Math.max(0, (c.now || 0) - c.at)));
+  }
+  function answer() {
+    if (!cur) return;
+    $('dcall').className = 'on talk'; $('dcK').textContent = 'Konektado · pumili ng sagot';
+    ask();
+    var id = cur.id; cfg.send(cur, 'open', '').then(function (r) { if (r && r.taken && cur && cur.id === id) { hush(); $('dcall').className = 'on talk fin'; $('dcK').textContent = 'Tapos na ang tawag'; $('dcDone').textContent = r.msg; setTimeout(function () { if (cur && cur.id === id) close(); }, 3000); } }).catch(function () {});
+    setTimeout(function () { if (cur && cur.id === id && !$('dcall').classList.contains('fin')) close(); }, 170000);
+  }
+  function where() {      // the phone's location, for an answer that records a status (not more than 6 seconds)
+    return new Promise(function (ok) {
+      var t = setTimeout(function () { ok(null); }, 6000), g = navigator.geolocation;
+      if (!g || cfg.noGps) { clearTimeout(t); ok(null); return; }
+      g.getCurrentPosition(function (p) { clearTimeout(t); ok({ lat: p.coords.latitude, lon: p.coords.longitude }); }, function () { clearTimeout(t); ok(null); }, { enableHighAccuracy: true, timeout: 5500, maximumAge: 120000 });
+    });
+  }
+  function pick(o, b) {
+    if (busy || !cur) return; busy = true; hush();
+    var all = $('dcO').querySelectorAll('button'), i; for (i = 0; i < all.length; i++) all[i].disabled = true; b.classList.add('sel'); $('dcK').textContent = 'Ipinapadala ang sagot…';
+    var c = cur, n = 0;
+    (function go() {
+      where().then(function (at) { return cfg.send(c, 'pick', o.k, at); }).then(function (r) {
+        if (cur !== c) return; $('dcall').className = 'on talk fin'; $('dcK').textContent = 'Tapos na ang tawag'; $('dcDone').textContent = '✓ ' + (r && r.msg || 'Salamat po.'); play([r && r.say || 'thanks']);
+        setTimeout(function () { if (cur === c) { close(); if (cfg.done) cfg.done(r || {}); } }, 4200);
+      }).catch(function (e) {
+        if (cur !== c) return;
+        if (/tapos na|mali ang/i.test(String(e && e.message))) { $('dcall').className = 'on talk fin'; $('dcDone').textContent = e.message; setTimeout(function () { if (cur === c) close(); }, 3500); return; }
+        if (++n < 8) { $('dcK').textContent = 'Mahina ang signal, inuulit…'; setTimeout(go, 3000); return; }
+        busy = false; for (i = 0; i < all.length; i++) all[i].disabled = false; b.classList.remove('sel'); $('dcK').textContent = 'Hindi naipadala. Pindutin ulit.';
+      });
+    })();
+  }
+  function check() {
+    if (cur && $('dcall').classList.contains('ring') && !cur.late && !cfg.manual) {        // ringing here: did the other crew member answer?
+      var id = cur.id; cfg.poll().then(function (c) { if ((!c || c.id !== id) && cur && cur.id === id && $('dcall').classList.contains('ring')) close(); }).catch(function () {}); return;
+    }
+    if (cur || document.hidden) return;
+    cfg.poll().then(function (c) { if (!c || cur || seen[c.id]) return; if (cfg.native && cfg.native(c)) { seen[c.id] = 1; return; } show(c); }).catch(function () {});
+  }
+  return { init: function (o) { cfg = o; $('dcAns').onclick = answer; $('dcRe').onclick = ask; if (!o.manual) { setInterval(check, 8000); document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(check, 400); }); setTimeout(check, 2500); } },
+           check: check, show: show, open: function () { return !!cur; }, ringing: function () { return !!cur && $('dcall').classList.contains('ring'); }, stop: close };
+})();
+</script>
+
     <!-- ============ REMINDER (shown every time the app is opened) ============ -->
     <div id="remindSheet" class="sheet-overlay">
       <div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="remindTitle">
@@ -9591,6 +9711,75 @@ var RAD = (function() {
             .then(function () { if (btn) { btn.disabled = false; btn.textContent = '🗺️ Tingnan ang Mapa'; } });
         }
 
+        /* ---- Live map by itself: on the way to the source or the destination, once the truck really moves, the map opens. Closed by the
+           driver = left alone for 10 minutes. Never on top of a form, a call or the radio. ---- */
+        var AutoMap = (function () {
+          var wid = null, first = null, fast = 0, until = 0, key = '', pick = {}, busy = false;
+          function leg() { var l = state.latest || {}; return Auth.user() && state.plate && (l.status === 'On The Way Destination' || l.status === 'On The Way Source') ? l : null; }
+          function isOpen() { return $('mapSheet').classList.contains('open'); }
+          function free() {
+            var open = document.querySelectorAll('.sheet-overlay.open, .login-gate.open'), i;
+            for (i = 0; i < open.length; i++) if (open[i].id !== 'remindSheet' && open[i].id !== 'profEditSheet') return false;     // pop-ups the app itself opened
+            return !DCALL.open() && $('app').classList.contains('ready');
+          }
+          function show() {
+            var l = leg(); if (!l || busy || isOpen()) return;
+            closeSheet($('remindSheet')); closeSheet($('profEditSheet'));
+            if (l.status === 'On The Way Destination') { var d = l.leg === 2 && l.drop2 ? l.drop2 : l.destination; if (d) openMapFor(d); return; }
+            var c = l.client; if (!c) return;
+            if (pick[c]) { showMap(pick[c]); return; }
+            busy = true;
+            server('getPickupMap', c).then(function (m) { if (m) { pick[c] = m; showMap(m); } else until = Date.now() + 60 * 60000; }).catch(function () {}).then(function () { busy = false; });
+          }
+          function pos(p) {
+            var l = leg(), now = Date.now(), c = p.coords; if (!l) { stop(); return; }
+            var k = l.status + '|' + (l.timestamp || ''); if (k !== key) { key = k; first = null; fast = 0; until = 0; }
+            if (c.accuracy > 100) return;
+            if (isOpen()) { until = now + 10 * 60000; first = null; fast = 0; return; }
+            if (!first || now - first.t > 180000) first = { t: now, a: c.latitude, o: c.longitude };
+            var r = Math.PI / 180, x = (c.longitude - first.o) * r * Math.cos(c.latitude * r), y = (c.latitude - first.a) * r, far = Math.sqrt(x * x + y * y) * 6371000;
+            fast = c.speed != null && c.speed >= 2.8 ? fast + 1 : 0;
+            if ((fast >= 2 || far >= 200) && now >= until && !document.hidden && free()) { first = null; fast = 0; until = now + 60000; show(); }
+          }
+          function stop() { if (wid !== null) { try { navigator.geolocation.clearWatch(wid); } catch (e) {} wid = null; } }
+          function tick() {
+            if (document.hidden || !leg() || !navigator.geolocation) { stop(); return; }
+            if (wid !== null) return;
+            GPS.permission().then(function (s) { if (wid === null && leg() && !document.hidden && (s === 'granted' || GPS.hadFix())) wid = navigator.geolocation.watchPosition(pos, function () {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 }); }).catch(function () {});
+          }
+          return { start: function () { setInterval(tick, 10000); document.addEventListener('visibilitychange', tick); setTimeout(tick, 4000); }, show: show };
+        })();
+
+        /* ---- Central Dispatch (the system calls this phone): what to open after an answer, or when the Android app asks ---- */
+        var Dispatch = (function () {
+          function go(where) {
+            if (!Auth.user()) return;
+            if (where === 'map') AutoMap.show();
+            else if (where === 'report') $('openReportBtn').click();
+            else if (where === 'pay') Tabs.show('pay');
+            else if (where === 'por') $('porOpenBtn').click();
+            else if (where === 'maint') $('mrOpenBtn').click();
+            else if (where === 'papers') server('getMyPendingReports', Auth.token()).then(function (r) { if (r && r.trips && r.trips.length || (state.latest && state.latest.status === 'Unloading End')) $('openReportBtn').click(); else $('porOpenBtn').click(); }).catch(function () { $('openReportBtn').click(); });
+            else if (where === 'status') { Tabs.show('status'); onPlateChange(true); }
+          }
+          function pull() {      // the Android app was opened by a call or by the moving truck
+            try { if (window.AndroidTrip && window.AndroidTrip.takeGo) { var w = window.AndroidTrip.takeGo(); if (w) { var n = 0; (function wait() { if (Auth.user() && $('app').classList.contains('ready')) { onPlateChange(true); setTimeout(function () { go(w); }, 1200); } else if (++n < 40) setTimeout(wait, 500); })(); } } } catch (e) {}
+          }
+          function start() {
+            window.DSPGO = pull;
+            DCALL.init({
+              voice: function (n) { return 'https://manuobueniii.github.io/DSBERTRIPREPORT/voice/' + n + '.mp3'; },
+              poll: function () { return Auth.user() && Auth.token() ? serverT(10000, 'getMyCall', Auth.token()) : Promise.resolve(null); },
+              send: function (c, what, code, at) { return serverT(20000, 'answerCall', c.key, c.id, what, code, at || null); },
+              native: function (c) { try { if (!(window.AndroidTrip && window.AndroidTrip.call)) return false; window.AndroidTrip.call(JSON.stringify(c)); return true; } catch (e) { return false; } },
+              done: function (r) { if (r.saved) { toast('✓ ' + r.saved, 'success', 4000); onPlateChange(true); } else if (r.go) go(r.go); }
+            });
+            AutoMap.start(); setTimeout(pull, 800);
+            document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(pull, 300); });
+          }
+          return { start: start };
+        })();
+
         /* ---- trip report ---- */
         function openTrip(prefill) {
           prefill = prefill || {};
@@ -11252,7 +11441,7 @@ var RAD = (function() {
           $('refreshBtn').addEventListener('click', function () { Sound.tick(); loadData(true); });
           $('addExpBtn').addEventListener('click', function () { addExpenseRow(true); });
           PhotoHelp.bind(); Installer.bind();
-          Auth.bind(); MyProfile.bind(); FileView.bind(); Chat.init(); Chat.sync(); Trips.bind(); Pay.bind(); Tabs.bind(); Reminder.bind(); Reminder.start(); LiveMap.bind(); Sos.bind(); Proof.bind(); Returns.bind(); Maint.bind();
+          Auth.bind(); MyProfile.bind(); FileView.bind(); Chat.init(); Chat.sync(); Trips.bind(); Pay.bind(); Tabs.bind(); Reminder.bind(); Reminder.start(); Dispatch.start(); LiveMap.bind(); Sos.bind(); Proof.bind(); Returns.bind(); Maint.bind();
           updateExpenseTotal();
 
           Array.prototype.forEach.call(document.querySelectorAll('.contact'), function (b) {
