@@ -7300,8 +7300,22 @@ var RAD = (function() {
             syncPlate();
             Trips.markStale(); Pay.markStale();
             try { loadMyPendingReports(); } catch (e) {}           // trips still without a report — even with no truck assigned
-            pushRegister(0);
+            pushRegister(0); reportUse();
           }
+
+          // Tells the office whether this person uses the installed app (and which version) or the browser: on every opening, and every 6 hours while open
+          var usedAt = 0, usedBy = '';
+          function reportUse() {
+            try {
+              if (!token || (usedBy === token && Date.now() - usedAt < 6 * 3600000)) return;
+              var ua = navigator.userAgent || '', app = !!window.AndroidTrip, v = '', m = ua.match(/Android (\d+)/);
+              if (app) { try { v = window.AndroidTrip.version ? window.AndroidTrip.version() : ''; } catch (e) {} }
+              var phone = m ? 'Android ' + m[1] : /iPhone|iPad|iPod/.test(ua) ? 'iPhone' : 'Computer', t0 = token;
+              usedAt = Date.now(); usedBy = t0;
+              server('reportApp', t0, app ? 'APP' : 'WEB', v, phone).catch(function () { if (usedBy === t0) usedAt = Date.now() - 6 * 3600000 + 120000; });
+            } catch (e) {}
+          }
+          document.addEventListener('visibilitychange', function () { if (!document.hidden) reportUse(); });
 
           // Android app: give the server this phone's address, so chat messages and notices show as notifications
           // with the app closed. Google may need a few seconds to hand out the address the first time.
